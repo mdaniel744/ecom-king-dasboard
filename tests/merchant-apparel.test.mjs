@@ -55,6 +55,17 @@ test("preset enum values, blanks and invalid imported demographics are handled e
   assert.equal(apparel.merchantApparelXml({}), "");
 });
 
+test("legacy storefront gender labels are accepted without changing saved product attributes", () => {
+  for (const [label, expected] of [[" Men ", "male"], ["WOMEN", "female"]]) {
+    const attributes = { Gender: label };
+    assert.equal(apparel.readMerchantApparel(attributes).gender, expected);
+    assert.deepEqual(apparel.merchantApparelIssues(attributes), []);
+    assert.equal(apparel.merchantApparelApiAttributes(attributes).gender, expected.toUpperCase());
+    assert.equal(apparel.merchantApparelXml(attributes), `<g:gender>${expected}</g:gender>`);
+    assert.equal(attributes.Gender, label);
+  }
+});
+
 test("editing or clearing an apparel field updates aliases while preserving unrelated variant attributes", () => {
   const entries = [["Size", "M"], ["Colour", "Blue"], ["color", "Black"], ["Condition", "new"]];
   const updated = apparel.updateMerchantApparel(entries, "color", "Red/Green/Black");
@@ -99,16 +110,17 @@ test("Merchant API sync sends apparel fields with uppercase enums and each varia
   for (const field of ["color", "gender", "ageGroup", "material"]) assert.ok(!(field in calls[2].data.productAttributes));
 });
 
-test("XML feed includes escaped apparel fields and lowercase enums from the saved product", async () => {
+test("XML feed keeps the full catalog when a legacy product uses Women as its saved gender", async () => {
+  const legacy = { ...product, id: "00000000-0000-4000-8000-000000000003", attributes: { Gender: "Women" } };
   const db = { from(table) {
     const query = { select() { return this; }, eq() { return this; }, not() { return this; }, order() { return this; }, range() { return this; },
       maybeSingle() { return Promise.resolve({ data: store, error: null }); },
-      then(resolve) { return Promise.resolve({ data: table === "products" ? [product] : [], error: null }).then(resolve); } };
+      then(resolve) { return Promise.resolve({ data: table === "products" ? [product, legacy] : [], error: null }).then(resolve); } };
     return query;
   } };
   const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
     "@/lib/supabase-admin": { supabaseAdmin: db },
-    "@/lib/google-merchant": { buildProductLink: () => "https://store.example/products/cotton-shirt", getTranslationsByLocaleBatch: async () => new Map([[product.id, new Map([["en", { name: product.name, description: product.description }]])]]) },
+    "@/lib/google-merchant": { buildProductLink: () => "https://store.example/products/cotton-shirt", getTranslationsByLocaleBatch: async () => new Map([product, legacy].map(p => [p.id, new Map([["en", { name: p.name, description: p.description }]])])) },
     "@/lib/market-pricing": { createMarketPriceConverter: async () => ({ convert: (amount, currency) => ({ amount, currency }) }) },
     "@/lib/product-identifiers": { resolveProductMpn: p => p.mpn },
     "@/lib/merchant-translations": { MerchantTranslationError: class extends Error {} },
@@ -118,6 +130,10 @@ test("XML feed includes escaped apparel fields and lowercase enums from the save
   assert.equal(response.status, 200);
   const xml = await response.text();
   for (const tag of ["<g:color>Red/Green/Black</g:color>", "<g:gender>unisex</g:gender>", "<g:age_group>adult</g:age_group>", "<g:material>Cotton</g:material>"]) assert.ok(xml.includes(tag), tag);
+  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map(match => match[1]);
+  assert.equal(items.length, 2);
+  assert.match(items[1], new RegExp(`<g:id>${legacy.id}</g:id>`));
+  assert.match(items[1], /<g:gender>female<\/g:gender>/);
   assert.equal(apparel.merchantApparelXml({ Material: "Cotton & Linen" }), "<g:material>Cotton &amp; Linen</g:material>");
 });
 

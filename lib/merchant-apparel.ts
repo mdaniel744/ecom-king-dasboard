@@ -37,7 +37,10 @@ export function readMerchantApparel(source: AttributeSource): MerchantApparelVal
     const field = fieldForAttribute(key);
     if (field && !values[field] && typeof value === "string") values[field] = value;
   }
-  values.gender = values.gender.trim().toLowerCase();
+  // Older catalog imports use storefront labels rather than Merchant enums.
+  // Normalize only unambiguous aliases, without changing the saved attributes.
+  const gender = values.gender.trim().toLowerCase();
+  values.gender = gender === "men" ? "male" : gender === "women" ? "female" : gender;
   values.age_group = values.age_group.trim().toLowerCase();
   return values;
 }
