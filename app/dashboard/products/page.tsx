@@ -1,8 +1,7 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { getCurrentStore } from "@/lib/get-current-store";
-import { supabaseAdmin } from "@/lib/supabase-admin";
-import type { Product, ProductFamily } from "@/lib/types";
+import { readCatalogRows, summarizeCatalogProduct, type CatalogProduct } from "@/lib/catalog-queries";
 import { BulkSyncButton } from "@/app/dashboard/products/bulk-sync-button";
 import { StoreReadinessBanner } from "@/app/dashboard/products/store-readiness-banner";
 import { AddProductMenu } from "@/app/dashboard/products/add-product-menu";
@@ -25,23 +24,19 @@ export default async function ProductsPage({
   const initialPage = parseProductPage(query.page);
   const initialPageSize = parseProductPageSize(query.pageSize);
   const store = await getCurrentStore();
-  const [{ data: products }, { data: families }] = await Promise.all([
-    supabaseAdmin
-      .from("products")
-      .select("*")
-      .eq("store_id", store.id)
-      .order("created_at", { ascending: true }),
-    supabaseAdmin
-      .from("product_families")
-      .select("*")
-      .eq("store_id", store.id)
-      .order("created_at", { ascending: true }),
+  const [products, familyList] = await Promise.all([
+    readCatalogRows("products", store.id, [
+      "id", "name", "sku", "family_id", "created_at", "price", "currency", "stock_quantity", "status",
+      "images", "image_alts", "google_sync_status", "google_sync_error", "description", "attributes",
+      "mpn", "reference_number", "gtin", "brand",
+    ]),
+    readCatalogRows("product_families", store.id, ["id", "name", "status", "created_at"]),
   ]);
 
-  const productList = (products ?? []) as Product[];
-  const familyList = (families ?? []) as ProductFamily[];
+  const productList = products.map((product) => summarizeCatalogProduct(product, store));
+  productList.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const familyIds = new Set(familyList.map((family) => family.id));
-  const variantsByFamily = new Map<string, Product[]>();
+  const variantsByFamily = new Map<string, CatalogProduct[]>();
 
   for (const product of productList) {
     if (!product.family_id || !familyIds.has(product.family_id)) continue;
@@ -80,8 +75,8 @@ export default async function ProductsPage({
         <div>
           <h1 className="text-2xl font-semibold">All Products</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Standalone products appear individually. Each product family appears once, represented
-            by its first generated variation.
+            Select products to change their status or delete them. A family checkbox selects all
+            its variations. Expand the family to choose individual ones.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -102,8 +97,8 @@ export default async function ProductsPage({
       </div>
 
       <AllProductsTable
+        key={store.id}
         entries={entries}
-        store={store}
         showApiStatus={!usesXmlFeed}
         initialPage={initialPage}
         initialPageSize={initialPageSize}

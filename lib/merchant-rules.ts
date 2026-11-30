@@ -104,7 +104,12 @@ export function checkStoreMerchantConfig(store: Store): RuleIssue[] {
  * reflects the full truth of whether this product can sync right now.
  * https://support.google.com/merchants/answer/7052112
  */
-export function checkProductForMerchant(product: Product, store: Store): RuleIssue[] {
+type MerchantRuleProduct = Pick<Product,
+  "status" | "stock_quantity" | "attributes" | "name" | "description" | "price" |
+  "currency" | "images" | "gtin" | "brand" | "mpn" | "reference_number"
+>;
+
+export function checkProductForMerchant(product: MerchantRuleProduct, store: Store): RuleIssue[] {
   const storeIssues = checkStoreMerchantConfig(store);
   const effectiveMpn = resolveProductMpn(product);
 
