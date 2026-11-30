@@ -1,4 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
+import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
 
 const publicRoutes = [
   "/",
@@ -23,11 +25,21 @@ const publicRoutes = [
 
 const isPublicRoute = createRouteMatcher(publicRoutes);
 
-export default clerkMiddleware(async (auth, request) => {
+const withClerk = clerkMiddleware(async (auth, request) => {
   if (!isPublicRoute(request)) {
     await auth.protect();
   }
 });
+
+const karivFeedPath = `/api/feeds/${KARIV_GLAMOUR_STORE_ID}/google.xml`;
+
+export default function proxy(request: NextRequest, event: NextFetchEvent) {
+  // Google's scheduled fetch has no storefront or dashboard login session.
+  if (request.nextUrl.pathname === karivFeedPath && (request.method === "GET" || request.method === "HEAD")) {
+    return NextResponse.next();
+  }
+  return withClerk(request, event);
+}
 
 export const config = {
   matcher: [

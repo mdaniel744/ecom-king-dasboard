@@ -1,6 +1,5 @@
 import "server-only";
-import { deleteMerchantInput, getMerchantAuthClient, GoogleMerchantConfigError } from "@/lib/merchant-api-client";
-import { karivEligibilityIssue } from "@/lib/kariv-gmc-policy";
+import { getMerchantAuthClient, GoogleMerchantConfigError } from "@/lib/merchant-api-client";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import type { Product, ProductCondition, Store } from "@/lib/types";
 import { checkProductForMerchant, hasBlockingIssues } from "@/lib/merchant-rules";
@@ -62,7 +61,7 @@ function getDataSourceName(store: Store, accountId: string): string {
  * silently submitted every translated language to Merchant Center the
  * moment a store enabled a translation, regardless of what was actually
  * checked under Push to Google.
- * Other stores can register XML feeds separately. Kariv uses the API only.
+ * Kariv's German market and locale are used for its XML feed and link checks.
  *
  * A single-market store has nothing to disambiguate: every pushed locale is
  * a legitimate variant of that one market (STF, confirmed live: one NL
@@ -130,7 +129,7 @@ export async function getTranslationsByLocaleBatch(
     products.map((product) => product.id),
     async (ids, from, to) => await supabaseAdmin
       .from("translations")
-      .select("entity_id, locale, field_name, value")
+      .select("entity_id, locale, field_name, value", { count: "exact" })
       .eq("store_id", store.id)
       .eq("entity_type", "product")
       .in("entity_id", ids)
@@ -361,17 +360,10 @@ export async function upsertGoogleProduct(
   product: Product,
   productType?: string | null
 ) {
-  const kariv = isKarivMerchantStore(store);
-  if (kariv) {
-    if (product.store_id !== store.id || !WATCH_UUID.test(product.id)) {
-      throw new GoogleMerchantValidationError("A Kariv submission requires a watch UUID belonging to this store.");
-    }
-    const reason = karivEligibilityIssue(product);
-    if (reason) throw new GoogleMerchantValidationError(reason);
-  }
+  requireMerchantApiStore(store);
   const combos = getMarketLocaleCombos(store);
   if (!combos.length) {
-    throw new GoogleMerchantConfigError("Configure Germany (DE) as a delivery market before syncing German offers.");
+    throw new GoogleMerchantConfigError("Configure a delivery market before syncing to Google.");
   }
   const accountId = getAccountId(store);
   const dataSource = getDataSourceName(store, accountId);
@@ -395,9 +387,6 @@ export async function upsertGoogleProduct(
       });
       results.push({ market: feedLabel, locale, name: (res.data as { name: string }).name });
     } catch (err) {
-      if (kariv && err instanceof GoogleMerchantValidationError) {
-        throw new GoogleMerchantValidationError(`[${locale}/${feedLabel}] ${err.message}`);
-      }
       const message = err instanceof Error ? err.message : String(err);
       results.push({ market: feedLabel, locale, error: message });
     }
@@ -418,61 +407,14 @@ export async function upsertGoogleProduct(
   return { name: primary?.name ?? "" };
 }
 
-type InputIdentity = { offerId: string; contentLanguage: string; feedLabel: string };
-const WATCH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export class KarivGoogleDeleteError extends Error {
-  readonly deleted: number;
-  readonly absent: number;
-
-  constructor(identity: InputIdentity, counts: { deleted: number; absent: number }, cause: unknown) {
-    const message = cause instanceof Error ? cause.message : String(cause);
-    super(`Merchant delete failed [${identity.contentLanguage}/${identity.feedLabel}]: ${message}`, { cause });
-    this.deleted = counts.deleted;
-    this.absent = counts.absent;
+function requireMerchantApiStore(store: Store) {
+  if (isKarivMerchantStore(store)) {
+    throw new GoogleMerchantConfigError("Kariv products are published through the scheduled XML feed. Merchant API writes are disabled.");
   }
-}
-
-export function deleteProductInput(store: Store, identity: InputIdentity): Promise<"deleted" | "absent"> {
-  const accountId = getAccountId(store);
-  return deleteMerchantInput(accountId, getDataSourceName(store, accountId), identity);
-}
-
-export async function deleteKarivGoogleOffers(store: Store, productId: string, storedInputName?: string | null) {
-  if (!isKarivMerchantStore(store) || !WATCH_UUID.test(productId)) {
-    throw new GoogleMerchantValidationError("Deleting Kariv offers requires the Kariv store and its watch UUID.");
-  }
-  // Previously submitted English inputs remain removable after narrowing the
-  // current store settings to German. A saved primary input may give another
-  // historical combination; only use it for this account and this watch.
-  const pairs = new Set(["de~DE", "en~DE"]);
-  const prefix = `accounts/${getAccountId(store)}/productInputs/`;
-  if (storedInputName?.startsWith(prefix)) {
-    const key = storedInputName.slice(prefix.length);
-    const decoded = /^[\w-]+$/.test(key) ? Buffer.from(key, "base64url").toString("utf8") : key;
-    const parts = decoded.split("~");
-    if (parts.length === 3 && parts[2] === productId && /^[a-z]{2}$/.test(parts[0]) && /^[A-Z0-9_-]{1,20}$/.test(parts[1])) {
-      pairs.add(`${parts[0]}~${parts[1]}`);
-    }
-  }
-  const count = { deleted: 0, absent: 0 };
-  for (const pair of pairs) {
-    const [contentLanguage, feedLabel] = pair.split("~");
-    const identity = { contentLanguage, feedLabel, offerId: productId };
-    try {
-      const state = await deleteProductInput(store, identity);
-      count[state]++;
-    } catch (cause) {
-      throw new KarivGoogleDeleteError(identity, count, cause);
-    }
-  }
-  return count;
 }
 
 export async function deleteGoogleProduct(store: Store, productId: string) {
-  if (isKarivMerchantStore(store)) return deleteKarivGoogleOffers(store, productId);
-  // Existing callers for other stores use best-effort removal. The Kariv
-  // worker above needs exact counts and retries any unconfirmed deletion.
+  requireMerchantApiStore(store);
   const accountId = getAccountId(store);
   const dataSource = getDataSourceName(store, accountId);
   const client = getMerchantAuthClient();

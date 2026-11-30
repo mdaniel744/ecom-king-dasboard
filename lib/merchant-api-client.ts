@@ -24,30 +24,3 @@ export function getMerchantAuthClient(): JWT {
 }
 
 export type MerchantIdentity = { contentLanguage: string; feedLabel: string; offerId: string };
-
-/** Return the product segment specified by Merchant API v1, including for IDs with special characters. */
-export function merchantProductName({ contentLanguage, feedLabel, offerId }: MerchantIdentity): string {
-  if (!contentLanguage || !feedLabel || !offerId) throw new Error("Incomplete Merchant product identity");
-  return Buffer.from([contentLanguage, feedLabel, offerId].join("~"), "utf8").toString("base64url");
-}
-
-export function merchantHttpStatus(error: unknown): number | undefined {
-  return (error as { response?: { status?: number } } | null)?.response?.status;
-}
-
-export async function deleteMerchantInput(accountId: string, dataSource: string, identity: MerchantIdentity): Promise<"deleted" | "absent"> {
-  if (!/^\d+$/.test(accountId) || !/^accounts\/\d+\/dataSources\/\d+$/.test(dataSource) ||
-      dataSource.split("/")[1] !== accountId) throw new GoogleMerchantConfigError("Invalid Merchant account or data source");
-  const url = new URL(`${PRODUCTS_API}/accounts/${accountId}/productInputs/${merchantProductName(identity)}`);
-  url.searchParams.set("dataSource", dataSource);
-  const auth = getMerchantAuthClient();
-  try {
-    await auth.request({ method: "DELETE", url: url.toString(), timeout: 25000 });
-    return "deleted";
-  } catch (error) {
-    if (merchantHttpStatus(error) !== 404) throw error;
-    // A missing account/source also returns 404. Only a missing product input is idempotent.
-    await auth.request({ method: "GET", url: `${DATASOURCES_API}/${dataSource}`, timeout: 25000 });
-    return "absent";
-  }
-}

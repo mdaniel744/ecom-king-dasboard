@@ -19,7 +19,7 @@ export function SyncGoogleButton({ productId }: { productId: string }) {
         startTransition(async () => {
           const result = await syncProductToGoogle(productId);
           if (result.success) {
-            toast.success(result.queued ? "Watch queued for Merchant Center reconciliation." : "Synced to Google Merchant Center.");
+            toast.success("Synced to Google Merchant Center.");
           } else {
             toast.error(result.error || "Google Merchant sync failed.");
           }

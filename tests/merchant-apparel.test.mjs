@@ -124,6 +124,7 @@ test("XML feed keeps the full catalog when a legacy product uses Women as its sa
   } };
   const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
     "@/lib/merchant-locales": merchantLocales,
+    "@/lib/kariv-gmc-policy": {}, "@/lib/kariv-gmc-guard": {},
     "@/lib/supabase-admin": { supabaseAdmin: db },
     "@/lib/google-merchant": { buildProductLink: () => "https://store.example/products/cotton-shirt", getTranslationsByLocaleBatch: async () => new Map([product, legacy].map(p => [p.id, new Map([["en", { name: p.name, description: p.description }]])])) },
     "@/lib/market-pricing": { createMarketPriceConverter: async () => ({ convert: (amount, currency) => ({ amount, currency }) }) },
@@ -163,7 +164,6 @@ function productSaveFixture() {
     "@/lib/slug": { slugify: value => value.toLowerCase().replaceAll(" ", "-") },
     "@/lib/google-merchant": { GoogleMerchantConfigError: class extends Error {}, GoogleMerchantValidationError: class extends Error {} },
     "@/lib/merchant-rules": {}, "@/lib/merchant-locales": merchantLocales, "@/lib/market-pricing": {},
-    "@/lib/kariv-gmc-queue": {},
     "@/lib/merchant-product-type": { buildMerchantProductType: async () => null },
     "@/lib/validation": validation,
     "@/lib/action-result": { ok: () => ({ success: true }), toActionResult: error => ({ success: false, fieldErrors: error.fieldErrors }) },

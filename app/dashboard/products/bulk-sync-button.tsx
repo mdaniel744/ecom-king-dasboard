@@ -14,7 +14,7 @@ import { syncAllProductsToGoogle, type BulkSyncReport } from "@/app/dashboard/pr
 export function BulkSyncButton({ disabled }: { disabled?: boolean }) {
   const [isPending, startTransition] = useTransition();
   const [report, setReport] = useState<BulkSyncReport | null>(null);
-  const results = report?.kind === "processed" ? report.results : null;
+  const results = report?.results;
 
   return (
     <>
@@ -41,12 +41,6 @@ export function BulkSyncButton({ disabled }: { disabled?: boolean }) {
             <DialogTitle>Bulk Sync Results</DialogTitle>
           </DialogHeader>
           {report?.error && <p role="alert" className="text-sm text-destructive">{report.error}</p>}
-          {report?.kind === "queued" && (
-            <p className="text-sm">
-              {report.queued} listings scheduled for reconciliation. The Merchant worker submits eligible watches
-              and withdraws listings that no longer qualify.
-            </p>
-          )}
           <ul className="space-y-2">
             {results?.map((r) => (
               <li key={r.productId} className="flex items-start gap-2 text-sm">

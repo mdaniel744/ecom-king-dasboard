@@ -1,0 +1,54 @@
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const run = promisify(execFile);
+const script = fileURLToPath(new URL("../scripts/audit-merchant-feed-languages.mjs", import.meta.url));
+const link = "https://24kariv.com/de/product/meine-uhr";
+const item = '<item><m:id>watch&amp;band</m:id><m:title>A &amp; B</m:title>' +
+  '<m:description><![CDATA[Armbanduhr mit <item><m:id>watch&band</m:id></item>]]></m:description>' +
+  '<m:price>100.00 EUR</m:price><m:availability>in_stock</m:availability>' +
+  '<m:link>' + link + '</m:link><m:canonical_link>' + link + '</m:canonical_link></item>';
+const feed = (items) => '<rss xmlns:m="http://base.google.com/ns/1.0"><channel><language>de</language>' + items + '</channel></rss>';
+
+test("public verifier parses real XML and fails invalid offers and additional country feeds", async (t) => {
+  let xml = feed(item);
+  let allMarkets = false;
+  const server = createServer((req, res) => {
+    const params = new URL(req.url, "http://localhost").searchParams;
+    const supported = (!params.has("market") || params.get("market") === "DE") && (!params.has("locale") || params.get("locale") === "de");
+    if (!supported && !allMarkets) {
+      res.writeHead(400, { "Content-Type": "text/plain" }).end("Unsupported market/language");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/xml" }).end(xml);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const args = [script, "--verify", "--base=http://127.0.0.1:" + server.address().port];
+  const { stdout } = await run(process.execPath, args);
+  assert.equal(JSON.parse(stdout.split("\n")[0]).uniqueIds, 1);
+
+  for (const [badXml, diagnostic] of [
+    [feed(item + item), /duplicate g:id/],
+    [feed(item.replace("<m:id>watch&amp;band</m:id>", "<id>wrong namespace</id>")), /missing or duplicate g:id/],
+    [feed(item.replaceAll("/de/product/", "/en/product/")), /invalid German product/],
+    [feed(""), /feed is empty/],
+    [feed(item).replace("</channel>", ""), /close tag/],
+  ]) {
+    xml = badXml;
+    await assert.rejects(run(process.execPath, args), (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stdout + error.stderr, diagnostic);
+      return true;
+    });
+  }
+  xml = feed(item);
+  allMarkets = true;
+  await assert.rejects(run(process.execPath, args), { code: 1 });
+});

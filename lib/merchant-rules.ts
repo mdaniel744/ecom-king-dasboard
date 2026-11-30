@@ -2,7 +2,7 @@ import type { Product, Store } from "@/lib/types";
 import { stripHtml } from "@/lib/html";
 import { resolveProductMpn } from "@/lib/product-identifiers";
 import { merchantApparelIssues } from "@/lib/merchant-apparel";
-import { isKarivMerchantStore } from "@/lib/merchant-locales";
+import { getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
 import { karivEligibilityIssue } from "@/lib/kariv-gmc-policy";
 
 export type RuleSeverity = "error" | "warning";
@@ -54,9 +54,18 @@ function isValidGtin(raw: string): boolean {
  * for all of these lives in Settings, not on a product.
  */
 export function checkStoreMerchantConfig(store: Store): RuleIssue[] {
+  // Kariv's XML feed uses its canonical storefront URL and scheduled fetch.
+  if (isKarivMerchantStore(store)) {
+    return getMerchantFeedMarkets(store).length ? [] : [{
+      field: "store",
+      code: "missing_german_market",
+      message: "Enable Germany in Delivery Markets to activate the German XML feed.",
+      severity: "error",
+    }];
+  }
   const issues: RuleIssue[] = [];
 
-  if (!store.domain && !isKarivMerchantStore(store)) {
+  if (!store.domain) {
     issues.push({
       field: "store",
       code: "missing_domain",
