@@ -911,7 +911,23 @@ export function SettingsForm({
 }
 
 function FeedUrlCard({ store }: { store: Store }) {
-  const isKariv = isKarivMerchantStore(store);
+  if (isKarivMerchantStore(store)) {
+    return (
+      <Card id="xml-feed-urls" className="scroll-mt-6">
+        <CardHeader>
+          <CardTitle className="text-base">Kariv Merchant API source</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Use one primary API data source with German content and feed label DE. Once it is receiving the
+            expected watch inventory, retire each scheduled Kariv XML source in Merchant Center under Settings → Data sources.
+          </p>
+        </CardHeader>
+      </Card>
+    );
+  }
+  return <ScheduledFeedUrls store={store} />;
+}
+
+function ScheduledFeedUrls({ store }: { store: Store }) {
   const [origin, setOrigin] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -944,18 +960,13 @@ function FeedUrlCard({ store }: { store: Store }) {
       <CardHeader>
         <CardTitle className="text-base">XML Feed URLs</CardTitle>
         <p className="text-sm text-muted-foreground">
-          {isKariv ? "Register the URL below as a scheduled fetch in a German-language Merchant Center data source for Germany. Retire any scheduled fetch using the old address without a locale or an English or Czech source." : <>
           Alternative to the API sync — matches it exactly, including translated text and correct
           links per language. One URL per market/language combination below; add each one as its
           own separate data source in Google Merchant Center → Settings → Data sources → Add
           product source → Scheduled fetch. No GCP registration required for this method.
-          </>}
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
-        {isKariv && rows.length === 0 && (
-          <p className="text-sm text-muted-foreground">Enable Germany (DE) in Delivery Markets to get the German feed URL.</p>
-        )}
         {rows.map((row) => (
           <div key={row.key} className="space-y-1">
             <p className="text-xs font-medium text-muted-foreground">

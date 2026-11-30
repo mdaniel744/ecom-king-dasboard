@@ -16,7 +16,9 @@ import { validate, validateId, ValidationError } from "@/lib/validation";
 import { merchantApparelIssues, updateMerchantApparel, type MerchantApparelField } from "@/lib/merchant-apparel";
 import { ok, toActionResult, type ActionResult } from "@/lib/action-result";
 import { convertPriceForMarket, CurrencyConversionError } from "@/lib/market-pricing";
-import { getStoreMarketPricing } from "@/lib/merchant-locales";
+import { getStoreMarketPricing, isKarivMerchantStore } from "@/lib/merchant-locales";
+import { queueKarivReconciliation } from "@/lib/kariv-gmc-queue";
+import { buildMerchantProductType } from "@/lib/merchant-product-type";
 import { TranslationError } from "@/lib/translate";
 import {
   prepareProductContentForSave,
@@ -183,7 +185,7 @@ export async function createProduct(formData: FormData): Promise<ActionResult> {
       store,
       declaredLocale: formData.get("content_language") as string | null,
       fields: productContentValues(rawPayload),
-      categoryPath: await buildCategoryBreadcrumb(rawPayload.category_id),
+      categoryPath: await buildMerchantProductType(store.id, rawPayload.category_id),
     });
     const payload = { ...rawPayload, ...prepared.primary };
 
@@ -219,7 +221,7 @@ export async function updateProduct(productId: string, formData: FormData): Prom
       store,
       declaredLocale: formData.get("content_language") as string | null,
       fields: productContentValues(rawPayload),
-      categoryPath: await buildCategoryBreadcrumb(rawPayload.category_id),
+      categoryPath: await buildMerchantProductType(store.id, rawPayload.category_id),
     });
     const payload = { ...rawPayload, ...prepared.primary };
     const { data: existingProduct } = await supabaseAdmin
@@ -499,34 +501,7 @@ export async function manageCatalogProducts(input: {
   }
 }
 
-/**
- * Builds a "Parent > Child" breadcrumb string from a category's lineage,
- * for Google's free-text productType field (distinct from the official
- * Google taxonomy, which we don't map to and leave unset, same as the
- * legacy feed this replaces).
- */
-async function buildCategoryBreadcrumb(categoryId: string | null): Promise<string | null> {
-  if (!categoryId) return null;
-
-  const { data: category } = await supabaseAdmin
-    .from("categories")
-    .select("name, parent_id")
-    .eq("id", categoryId)
-    .maybeSingle();
-
-  if (!category) return null;
-  if (!category.parent_id) return category.name;
-
-  const { data: parent } = await supabaseAdmin
-    .from("categories")
-    .select("name")
-    .eq("id", category.parent_id)
-    .maybeSingle();
-
-  return parent ? `${parent.name} > ${category.name}` : category.name;
-}
-
-type SyncOutcome = { success: boolean; error?: string };
+type SyncOutcome = { success: boolean; queued?: boolean; error?: string };
 
 /**
  * Syncs one already-fetched product to Google and persists the resulting
@@ -537,9 +512,8 @@ async function syncSingleProduct(
   store: Store,
   product: Product
 ): Promise<SyncOutcome> {
-  const productType = await buildCategoryBreadcrumb(product.category_id);
-
   try {
+    const productType = await buildMerchantProductType(store.id, product.category_id);
     const result = await upsertGoogleProduct(store, product, productType);
 
     await supabaseAdmin
@@ -572,6 +546,11 @@ async function syncSingleProduct(
 export async function syncProductToGoogle(productId: string): Promise<SyncOutcome> {
   productId = validateId(productId);
   const store = await getCurrentStore();
+  if (isKarivMerchantStore(store)) {
+    const { error } = await queueKarivReconciliation(supabaseAdmin, productId);
+    revalidatePath("/dashboard/products");
+    return error ? { success: false, error } : { success: true, queued: true };
+  }
 
   const { data: product, error: fetchError } = await supabaseAdmin
     .from("products")
@@ -596,6 +575,10 @@ export type BulkSyncResult = {
   error?: string;
 };
 
+export type BulkSyncReport =
+  | { kind: "queued"; queued: number; error?: string }
+  | { kind: "processed"; results: BulkSyncResult[]; error?: string };
+
 // The Google service account credential is shared across every tenant on
 // the platform (see CLAUDE.md) — these bound how much of that shared quota
 // a single store's bulk sync click can consume in one run. Since
@@ -618,8 +601,13 @@ function sleep(ms: number) {
  * throttled (see constants above) since this hits a service account shared
  * by every tenant, not just this store.
  */
-export async function syncAllProductsToGoogle(): Promise<BulkSyncResult[]> {
+export async function syncAllProductsToGoogle(): Promise<BulkSyncReport> {
   const store = await getCurrentStore();
+  if (isKarivMerchantStore(store)) {
+    const outcome = await queueKarivReconciliation(supabaseAdmin);
+    revalidatePath("/dashboard/products");
+    return { kind: "queued", ...outcome };
+  }
 
   const { data: allProducts, error } = await supabaseAdmin
     .from("products")
@@ -627,7 +615,7 @@ export async function syncAllProductsToGoogle(): Promise<BulkSyncResult[]> {
     .eq("store_id", store.id)
     .limit(MAX_BULK_SYNC);
 
-  if (error || !allProducts) return [];
+  if (error || !allProducts) return { kind: "processed", results: [], error: error?.message || "Unable to read the product catalog." };
 
   const products = allProducts as Product[];
   const results: BulkSyncResult[] = [];
@@ -661,5 +649,5 @@ export async function syncAllProductsToGoogle(): Promise<BulkSyncResult[]> {
   }
 
   revalidatePath("/dashboard/products");
-  return results;
+  return { kind: "processed", results };
 }

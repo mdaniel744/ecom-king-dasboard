@@ -7,6 +7,7 @@ import { AddProductMenu } from "@/app/dashboard/products/add-product-menu";
 import { ProductTransferMenu } from "@/app/dashboard/products/product-transfer-menu";
 import { AllProductsTable, type CatalogEntry } from "@/app/dashboard/products/all-products-table";
 import { checkStoreMerchantConfig } from "@/lib/merchant-rules";
+import { isKarivMerchantStore } from "@/lib/merchant-locales";
 import {
   parseProductPage,
   parseProductPageSize,
@@ -81,7 +82,7 @@ export default async function ProductsPage({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <BulkSyncButton disabled={storeIssues.length > 0} />
+          <BulkSyncButton disabled={storeIssues.length > 0 && !isKarivMerchantStore(store)} />
           <ProductTransferMenu />
           <AddProductMenu />
         </div>

@@ -2,6 +2,8 @@ import type { Product, Store } from "@/lib/types";
 import { stripHtml } from "@/lib/html";
 import { resolveProductMpn } from "@/lib/product-identifiers";
 import { merchantApparelIssues } from "@/lib/merchant-apparel";
+import { isKarivMerchantStore } from "@/lib/merchant-locales";
+import { karivEligibilityIssue } from "@/lib/kariv-gmc-policy";
 
 export type RuleSeverity = "error" | "warning";
 
@@ -54,7 +56,7 @@ function isValidGtin(raw: string): boolean {
 export function checkStoreMerchantConfig(store: Store): RuleIssue[] {
   const issues: RuleIssue[] = [];
 
-  if (!store.domain) {
+  if (!store.domain && !isKarivMerchantStore(store)) {
     issues.push({
       field: "store",
       code: "missing_domain",
@@ -113,6 +115,10 @@ export function checkProductForMerchant(product: Product, store: Store): RuleIss
   }
 
   const issues: RuleIssue[] = [...storeIssues];
+  if (isKarivMerchantStore(store)) {
+    const reason = karivEligibilityIssue(product);
+    if (reason) issues.push({ field: "stock_quantity", code: "unavailable_watch", message: reason, severity: "error" });
+  }
   for (const issue of merchantApparelIssues(product.attributes)) {
     issues.push({ field: `google_${issue.field}`, code: `invalid_apparel_${issue.field}`, message: issue.message, severity: "error" });
   }

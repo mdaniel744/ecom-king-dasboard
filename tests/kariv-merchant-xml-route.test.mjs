@@ -28,10 +28,10 @@ function loadModule(path, imports) {
 
 // Run the XML handler and its real translation/link helpers against the
 // project's in-memory Supabase client. No currency, Merchant or database calls.
-async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"]) {
+async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], domain = "watches.example") {
   const db = loadModule("../lib/local-demo.ts", { "server-only": {} }).createLocalDemoClient();
   await db.from("stores").insert({
-    id, domain: "watches.example", name: "Watches", google_content_language: "en",
+    id, domain, name: "Watches", google_content_language: "en",
     enabled_locales: ["de", "cs"], google_push_locales: ["en", "cs"], google_feed_label: markets[0],
     google_feed_labels: markets, product_url_path: "product", product_url_path_overrides: {},
     source_locale_has_prefix: true,
@@ -54,6 +54,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"]) {
   const reads = [];
   const imports = {
     "server-only": {}, "google-auth-library": {}, "@/lib/merchant-rules": {},
+    "@/lib/merchant-api-client": {}, "@/lib/kariv-gmc-policy": {},
     "@/lib/supabase-admin": { supabaseAdmin: { from(table) { reads.push(table); return db.from(table); } } },
     "@/lib/merchant-locales": locales, "@/lib/merchant-apparel": apparel, "@/lib/merchant-translations": translations,
     "@/lib/product-identifiers": identifiers, "@/lib/html": html,
@@ -69,36 +70,29 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"]) {
   return { db, request, reads };
 }
 
-test("legacy and mismatched Kariv URLs are rejected before reading any offers", async () => {
-  const { request, reads } = await fixture();
-  for (const query of ["", "?market=DE", "?locale=", "?locale=en", "?market=CZ&locale=cs",
-    "?locale=de&market=CZ", "?locale=de&locale=en", "?locale=de&market=DE&market=CZ"]) {
-    const response = await request(query);
-    assert.equal(response.status, 400, query);
-    assert.equal(response.headers.get("Cache-Control"), "no-store", query);
-    assert.doesNotMatch(await response.text(), /<item>/, query);
+test("all Kariv XML feed URLs are retired before any catalog read", async () => {
+  for (const storeId of [KARIV_GLAMOUR_STORE_ID, KARIV_GLAMOUR_STORE_ID.toUpperCase()]) {
+    const { request, reads } = await fixture(storeId, ["DE"], null);
+    for (const query of ["", "?market=DE", "?locale=de", "?locale=de&market=DE", "?locale=en",
+      "?market=CZ&locale=cs", "?locale=de&locale=en"]) {
+      const response = await request(query);
+      assert.equal(response.status, 410, query);
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+      assert.doesNotMatch(await response.text(), /<item>/);
+    }
+    assert.deepEqual(reads, []);
   }
-  assert.deepEqual(new Set(reads), new Set(["stores"]));
 });
 
-test("an explicit German Kariv source returns translated text, category, canonical German link and DE pricing", async () => {
-  const { request, db } = await fixture();
-  for (const query of ["?locale=de", "?market=DE&locale=de"]) {
-    const response = await request(query);
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("Content-Language"), "de");
-    const xml = await response.text();
-    for (const value of ["<language>de</language>", "Deutsche Uhr", "Deutsche Beschreibung.", "Armbanduhren",
-      "https://watches.example/de/product/watch", "90.00 EUR", "de / DE"]) assert.ok(xml.includes(value), value);
-    assert.doesNotMatch(xml, /English description|Český popis|CZK|\/en\/product|\/cs\/product/);
+test("alternate SQL UUID spellings cannot reopen the retired XML source", async () => {
+  for (const id of [KARIV_GLAMOUR_STORE_ID.replaceAll("-", ""), `{${KARIV_GLAMOUR_STORE_ID}}`]) {
+    const { request, reads } = await fixture(id, ["DE"], null);
+    assert.equal((await request("?market=DE&locale=de")).status, 400);
+    assert.deepEqual(reads, []);
   }
-  await db.from("translations").delete().eq("entity_type", "product").eq("locale", "de").eq("field_name", "description");
-  assert.equal((await request("?locale=de")).status, 503);
 });
 
-test("Kariv cannot offer an unconfigured Germany market, while another tenant keeps source and translated XML URLs", async () => {
-  const closed = await fixture(KARIV_GLAMOUR_STORE_ID, ["CZ"]);
-  assert.equal((await closed.request("?locale=de")).status, 400);
+test("other stores keep source and translated XML URLs", async () => {
   const { request } = await fixture(otherId);
   const original = await request("");
   assert.equal(original.headers.get("Content-Language"), "en");

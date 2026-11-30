@@ -32,6 +32,12 @@ export async function GET(
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(storeId)) {
     return new Response("Invalid store ID.", { status: 400, headers: ERROR_HEADERS });
   }
+  if (isKarivMerchantStore({ id: storeId.toLowerCase() })) {
+    return new Response("Kariv uses the German Merchant API source. Remove this scheduled XML source from Merchant Center.", {
+      status: 410,
+      headers: ERROR_HEADERS,
+    });
+  }
   try {
     return await generateFeed(request, storeId);
   } catch (error) {
@@ -66,18 +72,6 @@ async function generateFeed(request: Request, storeId: string) {
     store.google_content_language, ...(store.enabled_locales ?? []), ...(store.google_push_locales ?? []),
   ]).map((value) => value.trim().toLowerCase());
   const allowedMarkets = getMerchantFeedMarkets(store).map((value) => value.trim().toUpperCase());
-  // The unqualified Kariv URL was previously an English data source.
-  // Serving German items to that saved URL could mislabel them at Google.
-  if (isKarivMerchantStore(store) && (
-    searchParams.getAll("locale").length !== 1 ||
-    !allowedLocales.includes((searchParams.get("locale") ?? "").trim().toLowerCase()) ||
-    searchParams.getAll("market").length > 1
-  )) {
-    return new Response(
-      `Register /api/feeds/${storeId}/google.xml?market=DE&locale=de in a German-language Merchant Center data source for Germany.`,
-      { status: 400, headers: ERROR_HEADERS }
-    );
-  }
   const market = (searchParams.get("market") || allowedMarkets[0] || "").trim().toUpperCase();
   const locale = (searchParams.get("locale") || allowedLocales[0] || "").trim().toLowerCase();
   if (!allowedLocales.includes(locale) || !allowedMarkets.includes(market)) {

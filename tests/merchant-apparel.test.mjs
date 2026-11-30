@@ -86,7 +86,10 @@ test("text editing retains word spaces, and sync normalizes slash spacing withou
 test("Merchant API sync sends apparel fields with uppercase enums and each variant's own details", async () => {
   const calls = [];
   const module = loadModule("../lib/google-merchant.ts", {
-    "google-auth-library": { JWT: class { async request(args) { calls.push(args); return { data: { name: "inserted" } }; } } },
+    "@/lib/merchant-api-client": { GoogleMerchantConfigError: class extends Error {}, getMerchantAuthClient: () => ({
+      async request(args) { calls.push(args); return { data: { name: "inserted" } }; },
+    }) },
+    "@/lib/kariv-gmc-policy": {},
     "@/lib/supabase-admin": {},
     "@/lib/merchant-rules": { checkProductForMerchant: () => [], hasBlockingIssues: () => false },
     "@/lib/html": { stripHtml: value => value },
@@ -159,7 +162,9 @@ function productSaveFixture() {
     } } },
     "@/lib/slug": { slugify: value => value.toLowerCase().replaceAll(" ", "-") },
     "@/lib/google-merchant": { GoogleMerchantConfigError: class extends Error {}, GoogleMerchantValidationError: class extends Error {} },
-    "@/lib/merchant-rules": {}, "@/lib/merchant-locales": {}, "@/lib/market-pricing": {},
+    "@/lib/merchant-rules": {}, "@/lib/merchant-locales": merchantLocales, "@/lib/market-pricing": {},
+    "@/lib/kariv-gmc-queue": {},
+    "@/lib/merchant-product-type": { buildMerchantProductType: async () => null },
     "@/lib/validation": validation,
     "@/lib/action-result": { ok: () => ({ success: true }), toActionResult: error => ({ success: false, fieldErrors: error.fieldErrors }) },
     "@/lib/translate": { TranslationError: class extends Error {} },
