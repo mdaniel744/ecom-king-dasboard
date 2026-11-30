@@ -27,6 +27,9 @@ import {
   FEED_LABEL_OPTIONS,
   defaultCurrencyForMarket,
   defaultLocaleForMarket,
+  getMerchantFeedLocales,
+  getMerchantFeedMarkets,
+  isKarivMerchantStore,
 } from "@/lib/merchant-locales";
 import { CURRENCY_OPTIONS } from "@/lib/currencies";
 import { FieldInfo } from "@/components/ui/field-info";
@@ -162,6 +165,7 @@ export function SettingsForm({
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [enabledLocales, setEnabledLocales] = useState<string[]>(store.enabled_locales ?? []);
+  const isKariv = isKarivMerchantStore(store);
   const configuredMarkets = store.google_feed_labels?.length
     ? store.google_feed_labels
     : [store.google_feed_label];
@@ -377,10 +381,12 @@ export function SettingsForm({
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5">
-              <Label htmlFor="google_content_language">Content Language</Label>
+              <Label htmlFor="google_content_language">{isKariv ? "Product authoring language" : "Content Language"}</Label>
               <FieldInfo
-                title="Content Language"
-                description="The language you actually write your product titles and descriptions in — your store's source language. Not a list: this is the one language everything starts in, before translation. To also submit listings in other languages, check them under Translation below; to sell into more countries, use Delivery Markets below."
+                title={isKariv ? "Product authoring language" : "Content Language"}
+                description={isKariv
+                  ? "Choose the language used to write the original product titles and descriptions. Merchant Center receives the German version."
+                  : "The language you actually write your product titles and descriptions in - your store's source language. Not a list: this is the one language everything starts in, before translation. To also submit listings in other languages, check them under Translation below; to sell into more countries, use Delivery Markets below."}
               />
             </div>
             <Select name="google_content_language" defaultValue={store.google_content_language}>
@@ -397,10 +403,12 @@ export function SettingsForm({
             </Select>
           </div>
           <p className="text-xs text-muted-foreground">
+            {isKariv ? "Keep this setting aligned with the language of the original product text. Manage storefront languages under Translation below." : <>
             Must match the actual language of your product titles and descriptions — e.g. a
             German-language store should use <code>de</code>, not the default <code>en</code>, or
             Google may flag a language mismatch. Which countries you sell into is configured
             separately under Delivery Markets below.
+            </>}
           </p>
         </CardContent>
       </Card>
@@ -411,12 +419,14 @@ export function SettingsForm({
         <CardHeader>
           <CardTitle className="text-base">Delivery Markets</CardTitle>
           <p className="text-sm text-muted-foreground">
+            {isKariv ? "Select the countries you deliver to and their pricing settings. German Google Merchant listings use the Germany (DE) market." : <>
             Every country you can actually deliver a product to. Each product gets submitted to
             Google once per market, in every language checked below under Translation — so a store
             with 2 markets and 3 languages sends 6 listings per product. Base your markets on where
             you physically deliver, not on which languages your customers happen to speak — a
             language doesn&apos;t need its own market, it just rides along inside markets you
             already serve.
+            </>}
           </p>
         </CardHeader>
         <CardContent>
@@ -811,7 +821,7 @@ export function SettingsForm({
           <CardTitle className="text-base">Translation</CardTitle>
           <p className="text-sm text-muted-foreground">
             When you save a product or category, it&apos;s automatically translated (via AI) into
-            every language checked below, in addition to your Content Language above.
+            every language checked below, in addition to your {isKariv ? "product authoring language" : "Content Language"} above.
           </p>
         </CardHeader>
         <CardContent>
@@ -845,6 +855,7 @@ export function SettingsForm({
         <CardHeader>
           <CardTitle className="text-base">Push to Google</CardTitle>
           <p className="text-sm text-muted-foreground">
+            {isKariv ? "Google Merchant Center receives German product titles, descriptions and storefront links for Germany. The translation choices above control which languages are prepared for your storefront." : <>
             Which translated languages actually go live on Google — via the Sync button and the
             live API push — right now. This is separate from Translation above: uncheck a
             language here to keep translating it for your storefront without submitting it to
@@ -852,10 +863,15 @@ export function SettingsForm({
             submitted regardless of what&apos;s checked below. Leave everything below unchecked
             to submit only your Content Language listing — nothing else goes to Google until you
             check it here.
+            </>}
           </p>
         </CardHeader>
         <CardContent>
-          {enabledLocales.length === 0 ? (
+          {isKariv ? (
+            <p className="text-sm font-medium">
+              {getMerchantFeedMarkets(store).length ? "German (de) · Germany (DE)" : "Enable Germany (DE) in Delivery Markets to submit your German listings."}
+            </p>
+          ) : enabledLocales.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               Check at least one language above under Translation first.
             </p>
@@ -895,6 +911,7 @@ export function SettingsForm({
 }
 
 function FeedUrlCard({ store }: { store: Store }) {
+  const isKariv = isKarivMerchantStore(store);
   const [origin, setOrigin] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -902,8 +919,8 @@ function FeedUrlCard({ store }: { store: Store }) {
     setOrigin(window.location.origin);
   }, []);
 
-  const markets = store.google_feed_labels?.length ? store.google_feed_labels : [store.google_feed_label];
-  const locales = Array.from(new Set([store.google_content_language, ...(store.enabled_locales ?? [])]));
+  const markets = getMerchantFeedMarkets(store);
+  const locales = [...new Set(getMerchantFeedLocales(store, [store.google_content_language, ...(store.enabled_locales ?? [])]))];
 
   const rows = markets.flatMap((market) =>
     locales.map((locale) => ({
@@ -927,13 +944,18 @@ function FeedUrlCard({ store }: { store: Store }) {
       <CardHeader>
         <CardTitle className="text-base">XML Feed URLs</CardTitle>
         <p className="text-sm text-muted-foreground">
+          {isKariv ? "Register the URL below as a scheduled fetch in a German-language Merchant Center data source for Germany. Retire any scheduled fetch using the old address without a locale or an English or Czech source." : <>
           Alternative to the API sync — matches it exactly, including translated text and correct
           links per language. One URL per market/language combination below; add each one as its
           own separate data source in Google Merchant Center → Settings → Data sources → Add
           product source → Scheduled fetch. No GCP registration required for this method.
+          </>}
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
+        {isKariv && rows.length === 0 && (
+          <p className="text-sm text-muted-foreground">Enable Germany (DE) in Delivery Markets to get the German feed URL.</p>
+        )}
         {rows.map((row) => (
           <div key={row.key} className="space-y-1">
             <p className="text-xs font-medium text-muted-foreground">

@@ -5,6 +5,7 @@ import type { Product, Store } from "@/lib/types";
 import { resolveProductMpn } from "@/lib/product-identifiers";
 import { loadMerchantTranslationRows, MerchantTranslationError } from "@/lib/merchant-translations";
 import { merchantApparelXml } from "@/lib/merchant-apparel";
+import { getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -61,21 +62,25 @@ async function generateFeed(request: Request, storeId: string) {
     });
   }
 
-  // No market/locale in the URL = the store's primary market and its own
-  // source language — this is the exact single-variant behavior the feed
-  // has always had, preserved for any URL already pasted into Merchant
-  // Center before multi-market/language support existed.
-  const market = (
-    searchParams.get("market") ||
-    store.google_feed_labels?.[0] ||
-    store.google_feed_label
-  ).trim().toUpperCase();
-  const locale = (searchParams.get("locale") || store.google_content_language).trim().toLowerCase();
-  const allowedLocales = new Set([store.google_content_language, ...(store.enabled_locales ?? []), ...(store.google_push_locales ?? [])]
-    .map((value: string) => value.trim().toLowerCase()));
-  const allowedMarkets = new Set((store.google_feed_labels?.length ? store.google_feed_labels : [store.google_feed_label])
-    .map((value: string) => value.trim().toUpperCase()));
-  if (!allowedLocales.has(locale) || !allowedMarkets.has(market)) {
+  const allowedLocales = getMerchantFeedLocales(store, [
+    store.google_content_language, ...(store.enabled_locales ?? []), ...(store.google_push_locales ?? []),
+  ]).map((value) => value.trim().toLowerCase());
+  const allowedMarkets = getMerchantFeedMarkets(store).map((value) => value.trim().toUpperCase());
+  // The unqualified Kariv URL was previously an English data source.
+  // Serving German items to that saved URL could mislabel them at Google.
+  if (isKarivMerchantStore(store) && (
+    searchParams.getAll("locale").length !== 1 ||
+    !allowedLocales.includes((searchParams.get("locale") ?? "").trim().toLowerCase()) ||
+    searchParams.getAll("market").length > 1
+  )) {
+    return new Response(
+      `Register /api/feeds/${storeId}/google.xml?market=DE&locale=de in a German-language Merchant Center data source for Germany.`,
+      { status: 400, headers: ERROR_HEADERS }
+    );
+  }
+  const market = (searchParams.get("market") || allowedMarkets[0] || "").trim().toUpperCase();
+  const locale = (searchParams.get("locale") || allowedLocales[0] || "").trim().toLowerCase();
+  if (!allowedLocales.includes(locale) || !allowedMarkets.includes(market)) {
     return new Response("This language or delivery market is not configured for the store.", { status: 400, headers: ERROR_HEADERS });
   }
 

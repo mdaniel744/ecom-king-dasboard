@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as apparel from "../lib/merchant-apparel.ts";
+import * as merchantLocales from "../lib/merchant-locales.ts";
 
 const require = createRequire(import.meta.url);
 const store = { id: "00000000-0000-4000-8000-000000000001", name: "Apparel Store", domain: "store.example",
@@ -90,7 +91,7 @@ test("Merchant API sync sends apparel fields with uppercase enums and each varia
     "@/lib/merchant-rules": { checkProductForMerchant: () => [], hasBlockingIssues: () => false },
     "@/lib/html": { stripHtml: value => value },
     "@/lib/market-pricing": { convertPriceForMarket: async (amount, currency) => ({ amount, currency }) },
-    "@/lib/merchant-locales": {},
+    "@/lib/merchant-locales": merchantLocales,
     "@/lib/product-identifiers": { resolveProductMpn: p => p.mpn },
     "@/lib/merchant-apparel": apparel,
     "@/lib/merchant-translations": { selectMerchantTranslation: p => ({ name: p.name, description: p.description }), MERCHANT_TRANSLATION_FIELDS: [] },
@@ -119,6 +120,7 @@ test("XML feed keeps the full catalog when a legacy product uses Women as its sa
     return query;
   } };
   const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
+    "@/lib/merchant-locales": merchantLocales,
     "@/lib/supabase-admin": { supabaseAdmin: db },
     "@/lib/google-merchant": { buildProductLink: () => "https://store.example/products/cotton-shirt", getTranslationsByLocaleBatch: async () => new Map([product, legacy].map(p => [p.id, new Map([["en", { name: p.name, description: p.description }]])])) },
     "@/lib/market-pricing": { createMarketPriceConverter: async () => ({ convert: (amount, currency) => ({ amount, currency }) }) },

@@ -5,7 +5,7 @@ import type { Product, ProductCondition, Store } from "@/lib/types";
 import { checkProductForMerchant, hasBlockingIssues } from "@/lib/merchant-rules";
 import { stripHtml } from "@/lib/html";
 import { convertPriceForMarket } from "@/lib/market-pricing";
-import { defaultLocaleForMarket } from "@/lib/merchant-locales";
+import { defaultLocaleForMarket, getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
 import { resolveProductMpn } from "@/lib/product-identifiers";
 import { merchantApparelApiAttributes } from "@/lib/merchant-apparel";
 import {
@@ -85,8 +85,8 @@ function getAuthClient(): JWT {
 
 /**
  * A store's delivery markets (Google feed labels) paired with the locale(s)
- * actually submitted to Google for each one. Source language is always
- * included.
+ * actually submitted to Google for each one. Most stores include their
+ * source language. Kariv publishes only German offers to its German market.
  *
  * Locales come from google_push_locales, NOT enabled_locales directly —
  * those are two separate settings. enabled_locales controls what gets
@@ -118,14 +118,11 @@ function getAuthClient(): JWT {
  * should see.
  */
 function getMarketLocaleCombos(store: Store): { market: string; locale: string }[] {
-  const markets =
-    store.google_feed_labels && store.google_feed_labels.length > 0
-      ? store.google_feed_labels
-      : [store.google_feed_label];
+  const markets = getMerchantFeedMarkets(store);
 
   const sourceLocale = store.google_content_language || "en";
   const pushLocales = store.google_push_locales ?? [];
-  const allLocales = Array.from(new Set([sourceLocale, ...pushLocales]));
+  const allLocales = getMerchantFeedLocales(store, Array.from(new Set([sourceLocale, ...pushLocales])));
 
   if (markets.length === 1) {
     return allLocales.map((locale) => ({ market: markets[0], locale }));
@@ -165,9 +162,10 @@ export async function getTranslationsByLocaleBatch(
   if (products.length === 0) return result;
 
   const sourceLocale = store.google_content_language.trim().toLowerCase();
-  const locales = [...new Set((requestedLocales ?? [
-    ...(store.enabled_locales ?? []), ...(store.google_push_locales ?? []),
-  ]).map((locale) => locale.trim().toLowerCase()))].filter((locale) => locale && locale !== sourceLocale);
+  const targetLocales = requestedLocales ?? [...(store.enabled_locales ?? []), ...(store.google_push_locales ?? [])];
+  const offeredLocales = getMerchantFeedLocales(store, [sourceLocale, ...targetLocales]);
+  const locales = [...new Set(offeredLocales.map((locale) => locale.trim().toLowerCase()))]
+    .filter((locale) => locale && locale !== sourceLocale);
   const rows = locales.length ? await loadMerchantTranslationRows(
     products.map((product) => product.id),
     async (ids, from, to) => await supabaseAdmin
@@ -195,7 +193,9 @@ export async function getTranslationsByLocaleBatch(
       google_description: stripHtml(product.google_description || ""),
     };
     const map = new Map<string, TranslatedFields>();
-    map.set(sourceLocale, selectMerchantTranslation(plainProduct, sourceLocale, sourceLocale, new Map())!);
+    if (offeredLocales.includes(sourceLocale)) {
+      map.set(sourceLocale, selectMerchantTranslation(plainProduct, sourceLocale, sourceLocale, new Map())!);
+    }
     for (const locale of locales) {
       const fields = selectMerchantTranslation(plainProduct, sourceLocale, locale,
         byProductLocale.get(`${product.id}:${locale}`) ?? new Map());
@@ -238,6 +238,12 @@ export async function getTranslationsByLocaleBatch(
 export function buildProductLink(store: Store, product: Product, locale: string, localizedSlug?: string): string {
   const base = store.domain!.startsWith("http") ? store.domain! : `https://${store.domain}`;
   const trimmedBase = base.replace(/\/$/, "");
+  if (isKarivMerchantStore(store)) {
+    // Kariv keeps the same canonical slug across languages, including the
+    // legacy title-derived slug for products imported before slugs were saved.
+    const slug = product.slug || product.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || product.id;
+    return `${trimmedBase}/${locale}/product/${encodeURIComponent(slug)}`;
+  }
   const isSource = locale === store.google_content_language;
   const localePrefix = isSource && !store.source_locale_has_prefix ? "" : `/${locale}`;
   const word = store.product_url_path_overrides?.[locale] || store.product_url_path;
@@ -281,8 +287,8 @@ async function fetchLinkStatus(url: string): Promise<Omit<LinkCheckResult, "mark
  * sync (API push and XML feed) both rely on.
  */
 export async function checkProductLinks(store: Store, product: Product): Promise<LinkCheckResult[]> {
-  const markets = store.google_feed_labels?.length ? store.google_feed_labels : [store.google_feed_label];
-  const locales = Array.from(new Set([store.google_content_language, ...(store.enabled_locales ?? [])]));
+  const markets = getMerchantFeedMarkets(store);
+  const locales = getMerchantFeedLocales(store, Array.from(new Set([store.google_content_language, ...(store.enabled_locales ?? [])])));
   const textByLocale = await getTranslationsByLocale(store, product);
 
   const results: LinkCheckResult[] = [];
@@ -395,10 +401,13 @@ export async function upsertGoogleProduct(
   product: Product,
   productType?: string | null
 ) {
+  const combos = getMarketLocaleCombos(store);
+  if (!combos.length) {
+    throw new GoogleMerchantConfigError("Configure Germany (DE) as a delivery market before syncing German offers.");
+  }
   const accountId = getAccountId(store);
   const dataSource = getDataSourceName(store, accountId);
   const client = getAuthClient();
-  const combos = getMarketLocaleCombos(store);
   const textByLocale = await getTranslationsByLocale(store, product);
 
   const results: { market: string; locale: string; name?: string; error?: string }[] = [];

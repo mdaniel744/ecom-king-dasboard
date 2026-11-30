@@ -119,7 +119,9 @@ type LocaleMarketStore = Pick<
   | "locale_markets"
 >;
 
-export function getStoreMarkets(store: LocaleMarketStore): string[] {
+type StoreMarkets = Pick<Store, "google_feed_label" | "google_feed_labels">;
+
+export function getStoreMarkets(store: StoreMarkets): string[] {
   return store.google_feed_labels?.length
     ? store.google_feed_labels
     : [store.google_feed_label];
@@ -155,6 +157,21 @@ const KARIV_MARKET_BY_LOCALE: Record<string, string> = {
   de: "DE",
   cs: "CZ",
 };
+
+export function isKarivMerchantStore(store: Pick<Store, "id">): boolean {
+  return store.id === KARIV_GLAMOUR_STORE_ID;
+}
+
+export function getMerchantFeedLocales(store: Pick<Store, "id">, locales: string[]): string[] {
+  return isKarivMerchantStore(store) ? ["de"] : locales;
+}
+
+export function getMerchantFeedMarkets(store: StoreMarkets & Pick<Store, "id">): string[] {
+  const configured = getStoreMarkets(store);
+  if (!isKarivMerchantStore(store)) return configured;
+  const germanMarket = KARIV_MARKET_BY_LOCALE.de;
+  return configured.includes(germanMarket) ? [germanMarket] : [];
+}
 
 /**
  * Resolves the market a public price/checkout request is allowed to use.
