@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { CATALOG_PRODUCT_BATCH_SIZE, type BulkProductInput } from "@/lib/bulk-product-management";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { getCurrentStore } from "@/lib/get-current-store";
@@ -361,141 +362,41 @@ export async function deleteProduct(productId: string): Promise<ActionResult> {
   }
 }
 
-const bulkCatalogActionSchema = z
-  .object({
-    productIds: z.array(z.string().uuid()).max(500),
-    familyIds: z.array(z.string().uuid()).max(500),
-    operation: z.enum(["draft", "delete"]),
-  })
-  .refine(({ productIds, familyIds }) => productIds.length + familyIds.length > 0, {
-    message: "Select at least one product.",
-  })
-  .refine(({ productIds, familyIds }) => productIds.length + familyIds.length <= 500, {
-    message: "You can manage up to 500 products at once.",
-  });
+const bulkCatalogActionSchema = z.object({
+  productIds: z.array(z.string().uuid()).min(1, "Select at least one product.").max(CATALOG_PRODUCT_BATCH_SIZE),
+  operation: z.enum(["active", "draft", "delete"]),
+  familyId: z.string().uuid().optional(),
+}).strict();
 
-export async function manageCatalogProducts(input: {
-  productIds: string[];
-  familyIds: string[];
-  operation: "draft" | "delete";
-}): Promise<ActionResult<{ affectedEntries: number; affectedProducts: number }>> {
+export async function manageCatalogProducts(input: BulkProductInput): Promise<ActionResult<{ affectedProducts: number }>> {
   try {
-    const parsed = bulkCatalogActionSchema.parse({
-      ...input,
-      productIds: Array.from(new Set(input.productIds)),
-      familyIds: Array.from(new Set(input.familyIds)),
-    });
+    const { operation, productIds, familyId } = validate(bulkCatalogActionSchema, input);
     const store = await getCurrentStore();
+    const products = supabaseAdmin.from("products");
+    const mutation = operation === "delete"
+      ? products.delete({ count: "exact" })
+      : products.update(operation === "active" ? { status: "active" } : {
+          status: "draft",
+          google_sync_status: "not_synced",
+          google_product_id: null,
+          google_sync_error: null,
+        }, { count: "exact" });
 
-    const [ownedProductsResult, ownedFamiliesResult] = await Promise.all([
-      parsed.productIds.length > 0
-        ? supabaseAdmin
-            .from("products")
-            .select("id")
-            .eq("store_id", store.id)
-            .in("id", parsed.productIds)
-        : Promise.resolve({ data: [], error: null }),
-      parsed.familyIds.length > 0
-        ? supabaseAdmin
-            .from("product_families")
-            .select("id")
-            .eq("store_id", store.id)
-            .in("id", parsed.familyIds)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
+    // Every batch is one atomic database statement. The authenticated store and
+    // optional current family are part of the write, including on retries.
+    let query = mutation.eq("store_id", store.id).in("id", [...new Set(productIds)]);
+    if (familyId) query = query.eq("family_id", familyId);
+    const { data, error, count } = await query.select("id");
+    if (error) throw error;
 
-    if (ownedProductsResult.error) throw ownedProductsResult.error;
-    if (ownedFamiliesResult.error) throw ownedFamiliesResult.error;
-
-    const productIds = (ownedProductsResult.data ?? []).map((row) => row.id);
-    const familyIds = (ownedFamiliesResult.data ?? []).map((row) => row.id);
-    let affectedProducts = 0;
-
-    if (parsed.operation === "draft") {
-      const draftUpdate = {
-        status: "draft" as const,
-        google_sync_status: "not_synced" as const,
-        google_product_id: null,
-        google_sync_error: null,
-      };
-
-      if (productIds.length > 0) {
-        const { data, error } = await supabaseAdmin
-          .from("products")
-          .update(draftUpdate)
-          .eq("store_id", store.id)
-          .in("id", productIds)
-          .select("id");
-        if (error) throw error;
-        affectedProducts += data?.length ?? 0;
-      }
-
-      if (familyIds.length > 0) {
-        const { data: variants, error: variantError } = await supabaseAdmin
-          .from("products")
-          .update(draftUpdate)
-          .eq("store_id", store.id)
-          .in("family_id", familyIds)
-          .select("id");
-        if (variantError) throw variantError;
-        affectedProducts += variants?.length ?? 0;
-
-        const { error: familyError } = await supabaseAdmin
-          .from("product_families")
-          .update({ status: "draft" })
-          .eq("store_id", store.id)
-          .in("id", familyIds);
-        if (familyError) throw familyError;
-      }
-    } else {
-      if (productIds.length > 0) {
-        const { data, error } = await supabaseAdmin
-          .from("products")
-          .delete()
-          .eq("store_id", store.id)
-          .in("id", productIds)
-          .select("id");
-        if (error) throw error;
-        affectedProducts += data?.length ?? 0;
-      }
-
-      if (familyIds.length > 0) {
-        const { data: variants, error: variantError } = await supabaseAdmin
-          .from("products")
-          .delete()
-          .eq("store_id", store.id)
-          .in("family_id", familyIds)
-          .select("id");
-        if (variantError) throw variantError;
-        affectedProducts += variants?.length ?? 0;
-
-        const { error: familyError } = await supabaseAdmin
-          .from("product_families")
-          .delete()
-          .eq("store_id", store.id)
-          .in("id", familyIds);
-        if (familyError) throw familyError;
-      }
-    }
-
+    // Local demo mutations return all affected rows without a Content-Range header.
+    const affectedProducts = count ?? data?.length ?? 0;
     revalidatePath("/dashboard/products");
     revalidatePath("/dashboard/product-families");
-    for (const familyId of familyIds) {
-      revalidatePath(`/dashboard/product-families/${familyId}`);
-    }
-
-    return ok({
-      affectedEntries: productIds.length + familyIds.length,
-      affectedProducts,
-    });
+    if (familyId) revalidatePath(`/dashboard/product-families/${familyId}`);
+    else revalidatePath("/dashboard/product-families/[id]", "page");
+    return ok({ affectedProducts });
   } catch (err) {
-    if (err instanceof TranslationError) {
-      return {
-        success: false,
-        error: "The product was not saved because its selected writing language could not be translated. Check the translation service and try again.",
-        fieldErrors: {},
-      };
-    }
     return toActionResult(err);
   }
 }

@@ -1,20 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-import { ChevronDown, FilePenLine, ImageIcon, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { useMemo } from "react";
+import { ImageIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { manageFamilyVariants } from "@/app/dashboard/product-families/actions";
+import { BulkProductControls, SelectionCheckbox, useBulkProductManagement } from "@/app/dashboard/products/bulk-product-controls";
 import { FamilyVariantActions } from "@/app/dashboard/product-families/[id]/family-variant-actions";
 import type { Product } from "@/lib/types";
 
@@ -46,108 +35,18 @@ export function FamilyVariantList({
   familyId: string;
   products: Product[];
 }) {
-  const router = useRouter();
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [isPending, startTransition] = useTransition();
   const productIds = useMemo(() => products.map((product) => product.id), [products]);
-  const allSelected = productIds.length > 0 && productIds.every((id) => selectedIds.has(id));
-
-  useEffect(() => {
-    const available = new Set(productIds);
-    setSelectedIds((current) => new Set([...current].filter((id) => available.has(id))));
-  }, [productIds]);
-
-  function toggleProduct(productId: string, checked: boolean) {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      if (checked) next.add(productId);
-      else next.delete(productId);
-      return next;
-    });
-  }
-
-  function runBulkAction(operation: "draft" | "delete") {
-    const ids = [...selectedIds];
-    if (ids.length === 0) return;
-    if (
-      operation === "delete" &&
-      !window.confirm(
-        `Permanently delete ${ids.length} selected product variation${ids.length === 1 ? "" : "s"}? This removes them from the database and cannot be undone.`
-      )
-    ) {
-      return;
-    }
-
-    startTransition(async () => {
-      const result = await manageFamilyVariants({ familyId, productIds: ids, operation });
-      if (!result.success) {
-        toast.error(result.error ?? "The selected products could not be updated.");
-        return;
-      }
-
-      const affected = result.data.affected;
-      toast.success(
-        operation === "draft"
-          ? `${affected} product variation${affected === 1 ? "" : "s"} moved to Draft.`
-          : `${affected} product variation${affected === 1 ? "" : "s"} permanently deleted.`
-      );
-      setSelectedIds(new Set());
-      router.refresh();
-    });
-  }
+  const selection = useBulkProductManagement(productIds, familyId);
 
   return (
     <div className="mt-4 overflow-hidden rounded-xl border bg-card">
       <div className="flex flex-wrap items-center gap-3 border-b bg-muted/20 px-4 py-3">
-        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={allSelected}
-            onChange={(event) =>
-              setSelectedIds(event.target.checked ? new Set(productIds) : new Set())
-            }
-            className="h-4 w-4 rounded border-border accent-primary"
-            aria-label="Select all product variations"
-          />
-          Select all
-        </label>
-
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="sm" disabled={selectedIds.size === 0 || isPending}>
-              {isPending ? "Updating…" : "Manage"}
-              <ChevronDown className="ml-1.5 h-3.5 w-3.5" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-52">
-            <DropdownMenuLabel>
-              {selectedIds.size} selected product{selectedIds.size === 1 ? "" : "s"}
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem className="cursor-pointer" onSelect={() => runBulkAction("draft")}>
-              <FilePenLine />
-              Move to Draft
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              className="cursor-pointer text-destructive focus:bg-destructive/10 focus:text-destructive"
-              onSelect={() => runBulkAction("delete")}
-            >
-              <Trash2 />
-              Delete permanently
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <span className="text-xs text-muted-foreground">
-          {selectedIds.size === 0
-            ? "Select products to manage them together"
-            : `${selectedIds.size} selected`}
-        </span>
+        <BulkProductControls selection={selection} pageIds={productIds} allIds={productIds} />
       </div>
 
       {products.map((product) => {
         const missing = missingDetails(product);
-        const selected = selectedIds.has(product.id);
+        const selected = selection.selectedIds.has(product.id);
         return (
           <div
             key={product.id}
@@ -156,13 +55,7 @@ export function FamilyVariantList({
             }`}
           >
             <div className="flex min-w-0 flex-1 items-start gap-3">
-              <input
-                type="checkbox"
-                checked={selected}
-                onChange={(event) => toggleProduct(product.id, event.target.checked)}
-                className="mt-6 h-4 w-4 shrink-0 rounded border-border accent-primary"
-                aria-label={`Select ${product.name}`}
-              />
+              <SelectionCheckbox ids={[product.id]} selection={selection} label={`Select ${product.name}`} />
               <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/30">
                 {product.images?.[0] ? (
                   // eslint-disable-next-line @next/next/no-img-element

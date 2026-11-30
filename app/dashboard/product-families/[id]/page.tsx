@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, ImageIcon, Plus, Wand2 } from "lucide-react";
 import { getCurrentStore } from "@/lib/get-current-store";
+import { readCatalogRows } from "@/lib/catalog-queries";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getAttributeDefs, getAttributePresets } from "@/lib/attribute-defs";
 import { Button } from "@/components/ui/button";
@@ -51,7 +52,7 @@ export default async function ProductFamilyDetailPage({
   const store = await getCurrentStore();
   const [
     { data: family },
-    { data: products },
+    productList,
     { data: categories },
     { data: brands },
     { data: collections },
@@ -65,12 +66,7 @@ export default async function ProductFamilyDetailPage({
       .eq("id", id)
       .eq("store_id", store.id)
       .maybeSingle(),
-    supabaseAdmin
-      .from("products")
-      .select("*")
-      .eq("store_id", store.id)
-      .eq("family_id", id)
-      .order("created_at", { ascending: true }),
+    readCatalogRows("products", store.id, "*", id),
     supabaseAdmin.from("categories").select("*").eq("store_id", store.id).order("name"),
     supabaseAdmin.from("brands").select("*").eq("store_id", store.id).order("name"),
     supabaseAdmin.from("collections").select("*").eq("store_id", store.id).order("name"),
@@ -82,7 +78,7 @@ export default async function ProductFamilyDetailPage({
   if (!family) notFound();
 
   const typedFamily = family as ProductFamily;
-  const productList = (products ?? []) as Product[];
+  productList.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const categoryList = (categories ?? []) as Category[];
   const representativeProduct = productList[0] ?? null;
   const selectedProduct = editVariantId

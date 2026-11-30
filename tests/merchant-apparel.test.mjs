@@ -166,6 +166,7 @@ function productSaveFixture() {
     "@/lib/merchant-rules": {}, "@/lib/merchant-locales": merchantLocales, "@/lib/market-pricing": {},
     "@/lib/merchant-product-type": { buildMerchantProductType: async () => null },
     "@/lib/validation": validation,
+    "@/lib/bulk-product-management": loadModule("../lib/bulk-product-management.ts", {}),
     "@/lib/action-result": { ok: () => ({ success: true }), toActionResult: error => ({ success: false, fieldErrors: error.fieldErrors }) },
     "@/lib/translate": { TranslationError: class extends Error {} },
     "@/lib/product-translation-workflow": { productContentValues: value => value,
