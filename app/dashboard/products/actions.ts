@@ -17,7 +17,6 @@ import { merchantApparelIssues, updateMerchantApparel, type MerchantApparelField
 import { ok, toActionResult, type ActionResult } from "@/lib/action-result";
 import { convertPriceForMarket, CurrencyConversionError } from "@/lib/market-pricing";
 import { getStoreMarketPricing, isKarivMerchantStore } from "@/lib/merchant-locales";
-import { queueKarivReconciliation } from "@/lib/kariv-gmc-queue";
 import { buildMerchantProductType } from "@/lib/merchant-product-type";
 import { TranslationError } from "@/lib/translate";
 import {
@@ -501,7 +500,10 @@ export async function manageCatalogProducts(input: {
   }
 }
 
-type SyncOutcome = { success: boolean; queued?: boolean; error?: string };
+type SyncOutcome = { success: boolean; error?: string };
+
+const KARIV_SCHEDULED_FEED_MESSAGE =
+  "Google fetches Kariv watches from the scheduled XML feed. Find the feed URL under Market > XML Feed URLs.";
 
 /**
  * Syncs one already-fetched product to Google and persists the resulting
@@ -547,9 +549,7 @@ export async function syncProductToGoogle(productId: string): Promise<SyncOutcom
   productId = validateId(productId);
   const store = await getCurrentStore();
   if (isKarivMerchantStore(store)) {
-    const { error } = await queueKarivReconciliation(supabaseAdmin, productId);
-    revalidatePath("/dashboard/products");
-    return error ? { success: false, error } : { success: true, queued: true };
+    return { success: false, error: KARIV_SCHEDULED_FEED_MESSAGE };
   }
 
   const { data: product, error: fetchError } = await supabaseAdmin
@@ -575,9 +575,7 @@ export type BulkSyncResult = {
   error?: string;
 };
 
-export type BulkSyncReport =
-  | { kind: "queued"; queued: number; error?: string }
-  | { kind: "processed"; results: BulkSyncResult[]; error?: string };
+export type BulkSyncReport = { kind: "processed"; results: BulkSyncResult[]; error?: string };
 
 // The Google service account credential is shared across every tenant on
 // the platform (see CLAUDE.md) — these bound how much of that shared quota
@@ -604,9 +602,7 @@ function sleep(ms: number) {
 export async function syncAllProductsToGoogle(): Promise<BulkSyncReport> {
   const store = await getCurrentStore();
   if (isKarivMerchantStore(store)) {
-    const outcome = await queueKarivReconciliation(supabaseAdmin);
-    revalidatePath("/dashboard/products");
-    return { kind: "queued", ...outcome };
+    return { kind: "processed", results: [], error: KARIV_SCHEDULED_FEED_MESSAGE };
   }
 
   const { data: allProducts, error } = await supabaseAdmin

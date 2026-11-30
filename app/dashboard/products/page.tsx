@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { getCurrentStore } from "@/lib/get-current-store";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import type { Product, ProductFamily } from "@/lib/types";
@@ -70,6 +72,7 @@ export default async function ProductsPage({
   ].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
   const storeIssues = checkStoreMerchantConfig(store);
+  const usesXmlFeed = isKarivMerchantStore(store);
 
   return (
     <div>
@@ -82,7 +85,13 @@ export default async function ProductsPage({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <BulkSyncButton disabled={storeIssues.length > 0 && !isKarivMerchantStore(store)} />
+          {usesXmlFeed ? (
+            <Button variant="outline" asChild>
+              <Link href="/dashboard/market/xml-feed-urls">XML feed</Link>
+            </Button>
+          ) : (
+            <BulkSyncButton disabled={storeIssues.length > 0} />
+          )}
           <ProductTransferMenu />
           <AddProductMenu />
         </div>
@@ -95,6 +104,7 @@ export default async function ProductsPage({
       <AllProductsTable
         entries={entries}
         store={store}
+        showApiStatus={!usesXmlFeed}
         initialPage={initialPage}
         initialPageSize={initialPageSize}
       />

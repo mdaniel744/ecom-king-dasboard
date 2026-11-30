@@ -22,13 +22,41 @@ test("a Kariv-sized catalogue loads every language beyond the database row cap u
     await Promise.resolve();
     const matches = rows.filter((row) => requested.includes(row.entity_id));
     active--;
-    return { data: matches.slice(from, to + 1), error: null };
+    return { data: matches.slice(from, to + 1), count: matches.length, error: null };
   });
   assert.equal(loaded.length, rows.length);
   assert.equal(new Set(loaded.map((row) => row.value)).size, rows.length);
-  assert.ok(calls > Math.ceil(ids.length / 50), "large translation batches require several pages");
+  assert.equal(calls, 44, "counted reads need three requests per full batch and two for the last");
   assert.ok(maxActive <= 3);
   assert.ok(loaded.some((row) => row.entity_id === "product-732" && row.locale === "cs"));
+});
+
+test("German translations survive a smaller server page cap with and without an exact count", async () => {
+  const rows = ["name", "description", "slug", "google_title", "google_description"].map((field_name) => ({
+    entity_id: "watch", locale: "de", field_name, value: "Uhr",
+  }));
+  for (const count of [rows.length, null]) {
+    const offsets = [];
+    const result = await loadMerchantTranslationRows(["watch"], async (_ids, from, to) => {
+      offsets.push(from);
+      return { data: rows.slice(from, Math.min(to + 1, from + 2)), count, error: null };
+    });
+    assert.deepEqual(result, rows);
+    assert.deepEqual(offsets, count === null ? [0, 2, 4, 5] : [0, 2, 4]);
+  }
+});
+
+test("an incomplete or changing counted translation set aborts the feed", async () => {
+  const row = { entity_id: "watch", locale: "de", field_name: "name", value: "Uhr" };
+  for (const nextPage of [
+    { data: [], count: 2, error: null },
+    { data: [row], count: 1, error: null },
+    { data: null, count: null, error: { message: "Database unavailable" } },
+  ]) {
+    await assert.rejects(loadMerchantTranslationRows(["watch"], async (_ids, from) =>
+      from === 0 ? { data: [row], count: 2, error: null } : nextPage
+    ), MerchantTranslationError);
+  }
 });
 
 test("a failed later page aborts the load instead of returning partial data or falling back to English", async () => {

@@ -28,6 +28,7 @@ export async function loadMerchantTranslationRows(
   fetchPage: (ids: string[], from: number, to: number) => Promise<{
     data: MerchantTranslationRow[] | null;
     error: { message: string } | null;
+    count?: number | null;
   }>
 ): Promise<MerchantTranslationRow[]> {
   const ids = [...new Set(productIds)];
@@ -41,13 +42,26 @@ export async function loadMerchantTranslationRows(
     while (cursor < batches.length) {
       const index = cursor++;
       const rows: MerchantTranslationRow[] = [];
-      for (let from = 0; ; from += PAGE_SIZE) {
+      let expectedCount: number | null = null;
+      while (true) {
+        const from = rows.length;
         const page = await fetchPage(batches[index], from, from + PAGE_SIZE - 1);
         if (page.error || !page.data) {
           throw new MerchantTranslationError("Product translations could not be loaded. Retry the feed after checking the database connection.");
         }
+        if (page.count != null) {
+          if (expectedCount !== null && expectedCount !== page.count) {
+            throw new MerchantTranslationError("Translations changed during pagination. Retry the feed.");
+          }
+          expectedCount = page.count;
+        }
         rows.push(...page.data);
-        if (page.data.length < PAGE_SIZE) break;
+        // PostgREST can return a short page even when more matching rows exist.
+        if (expectedCount === rows.length) break;
+        if (expectedCount !== null && (rows.length > expectedCount || page.data.length === 0)) {
+          throw new MerchantTranslationError("The database returned an incomplete translation set. Retry the feed.");
+        }
+        if (page.data.length === 0) break;
       }
       results[index] = rows;
     }

@@ -810,6 +810,15 @@ class LocalDemoQuery implements PromiseLike<DemoResult> {
     return this;
   }
 
+  gt(column: string, value: number | string) {
+    this.filters.push((row) => {
+      const current = row[column];
+      return typeof current === "number" && typeof value === "number" ? current > value :
+        typeof current === "string" && typeof value === "string" && current > value;
+    });
+    return this;
+  }
+
   is(column: string, value: null | boolean) {
     this.filters.push((row) => (row[column] ?? null) === value);
     return this;

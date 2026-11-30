@@ -10,7 +10,7 @@ export default async function XmlFeedUrlsPage() {
       <h1 className="text-2xl font-semibold">XML Feed URLs</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         {isKarivMerchantStore(store)
-          ? "Kariv submits German listings through the Merchant API for Germany."
+          ? "Use this feed to list Kariv watches in German on Google Shopping in Germany."
           : "Copy the product feed address for each configured market and language."}
       </p>
 

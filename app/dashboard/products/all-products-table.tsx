@@ -103,11 +103,13 @@ function familyGoogleStatus(variants: Product[]): Product["google_sync_status"] 
 export function AllProductsTable({
   entries,
   store,
+  showApiStatus,
   initialPage,
   initialPageSize,
 }: {
   entries: CatalogEntry[];
   store: Store;
+  showApiStatus: boolean;
   initialPage: number;
   initialPageSize: ProductPageSize;
 }) {
@@ -296,7 +298,7 @@ export function AllProductsTable({
               <TableHead>Price</TableHead>
               <TableHead className="hidden sm:table-cell">Stock</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="hidden md:table-cell">Google</TableHead>
+              {showApiStatus && <TableHead className="hidden md:table-cell">Google</TableHead>}
               <TableHead className="hidden md:table-cell">Merchant Readiness</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
@@ -304,7 +306,7 @@ export function AllProductsTable({
           <TableBody>
             {entries.length === 0 && (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-muted-foreground">
+                <TableCell colSpan={showApiStatus ? 8 : 7} className="py-10 text-center text-muted-foreground">
                   No products yet — create your first one.
                 </TableCell>
               </TableRow>
@@ -382,9 +384,11 @@ export function AllProductsTable({
                         <Badge variant="secondary">empty family</Badge>
                       )}
                     </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <GoogleStatusBadge status={googleStatus} error={googleError} />
-                    </TableCell>
+                    {showApiStatus && (
+                      <TableCell className="hidden md:table-cell">
+                        <GoogleStatusBadge status={googleStatus} error={googleError} />
+                      </TableCell>
+                    )}
                     <TableCell className="hidden md:table-cell">
                       {representative ? (
                         <ReadinessBadge issues={checkProductForMerchant(representative, store)} />
@@ -445,12 +449,14 @@ export function AllProductsTable({
                       {product.status}
                     </Badge>
                   </TableCell>
-                  <TableCell className="hidden md:table-cell">
-                    <GoogleStatusBadge
-                      status={product.google_sync_status}
-                      error={product.google_sync_error}
-                    />
-                  </TableCell>
+                  {showApiStatus && (
+                    <TableCell className="hidden md:table-cell">
+                      <GoogleStatusBadge
+                        status={product.google_sync_status}
+                        error={product.google_sync_error}
+                      />
+                    </TableCell>
+                  )}
                   <TableCell className="hidden md:table-cell">
                     <ReadinessBadge issues={checkProductForMerchant(product, store)} />
                   </TableCell>
@@ -464,7 +470,7 @@ export function AllProductsTable({
                           <Pencil className="h-4 w-4" />
                         </Link>
                       </Button>
-                      <SyncGoogleButton productId={product.id} />
+                      {showApiStatus && <SyncGoogleButton productId={product.id} />}
                       <DeleteProductButton productId={product.id} />
                     </div>
                   </TableCell>

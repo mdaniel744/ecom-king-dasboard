@@ -7,7 +7,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { validate, ValidationError } from "@/lib/validation";
 import { ok, toActionResult, type ActionResult } from "@/lib/action-result";
 import { checkProductLinks, type LinkCheckResult } from "@/lib/google-merchant";
-import { defaultCurrencyForMarket, FEED_LABEL_OPTIONS, getMerchantFeedLocales, getStoreMarkets } from "@/lib/merchant-locales";
+import { defaultCurrencyForMarket, FEED_LABEL_OPTIONS, getMerchantFeedLocales, getStoreMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
 import type { Product } from "@/lib/types";
 
 const DELIVERY_MARKET_CODES = new Set(FEED_LABEL_OPTIONS.map((option) => option.value));
@@ -94,11 +94,13 @@ export async function updateGoogleMerchantSettings(formData: FormData): Promise<
     const { error } = await supabaseAdmin
       .from("stores")
       .update({
-        google_merchant_id: values.googleMerchantId,
-        google_merchant_datasource_id: values.googleMerchantDatasourceId,
+        ...(!isKarivMerchantStore(store) && {
+          google_merchant_id: values.googleMerchantId,
+          google_merchant_datasource_id: values.googleMerchantDatasourceId,
+          google_push_locales: values.googlePushLocales,
+        }),
         google_content_language: values.googleContentLanguage,
         enabled_locales: values.enabledLocales,
-        google_push_locales: values.googlePushLocales,
       })
       .eq("id", store.id);
 
