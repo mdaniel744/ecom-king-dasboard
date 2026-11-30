@@ -15,6 +15,7 @@ const publicRoutes = [
   "/api/submissions/notify",
   "/api/clerk/user-created",
   "/api/products/translate",
+  "/api/internal/kariv-gmc",
   ...(process.env.LOCAL_DEMO_MODE === "true"
     ? ["/dashboard(.*)", "/api/products/export", "/api/products/import"]
     : []),

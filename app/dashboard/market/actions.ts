@@ -7,7 +7,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { validate, ValidationError } from "@/lib/validation";
 import { ok, toActionResult, type ActionResult } from "@/lib/action-result";
 import { checkProductLinks, type LinkCheckResult } from "@/lib/google-merchant";
-import { defaultCurrencyForMarket, FEED_LABEL_OPTIONS, getStoreMarkets } from "@/lib/merchant-locales";
+import { defaultCurrencyForMarket, FEED_LABEL_OPTIONS, getMerchantFeedLocales, getStoreMarkets } from "@/lib/merchant-locales";
 import type { Product } from "@/lib/types";
 
 const DELIVERY_MARKET_CODES = new Set(FEED_LABEL_OPTIONS.map((option) => option.value));
@@ -88,7 +88,7 @@ export async function updateGoogleMerchantSettings(formData: FormData): Promise<
       googleContentLanguage:
         (formData.get("google_content_language") as string)?.trim() || "en",
       enabledLocales: enabledLocalesRaw,
-      googlePushLocales: googlePushLocalesRaw,
+      googlePushLocales: getMerchantFeedLocales(store, googlePushLocalesRaw),
     });
 
     const { error } = await supabaseAdmin

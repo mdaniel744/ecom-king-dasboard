@@ -9,11 +9,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { syncAllProductsToGoogle, type BulkSyncResult } from "@/app/dashboard/products/actions";
+import { syncAllProductsToGoogle, type BulkSyncReport } from "@/app/dashboard/products/actions";
 
 export function BulkSyncButton({ disabled }: { disabled?: boolean }) {
   const [isPending, startTransition] = useTransition();
-  const [results, setResults] = useState<BulkSyncResult[] | null>(null);
+  const [report, setReport] = useState<BulkSyncReport | null>(null);
+  const results = report?.kind === "processed" ? report.results : null;
 
   return (
     <>
@@ -24,7 +25,7 @@ export function BulkSyncButton({ disabled }: { disabled?: boolean }) {
         onClick={() => {
           startTransition(async () => {
             const outcome = await syncAllProductsToGoogle();
-            setResults(outcome);
+            setReport(outcome);
           });
         }}
       >
@@ -34,11 +35,18 @@ export function BulkSyncButton({ disabled }: { disabled?: boolean }) {
         )}
       </Button>
 
-      <Dialog open={results !== null} onOpenChange={(open) => !open && setResults(null)}>
+      <Dialog open={report !== null} onOpenChange={(open) => !open && setReport(null)}>
         <DialogContent className="max-h-[80vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Bulk Sync Results</DialogTitle>
           </DialogHeader>
+          {report?.error && <p role="alert" className="text-sm text-destructive">{report.error}</p>}
+          {report?.kind === "queued" && (
+            <p className="text-sm">
+              {report.queued} listings scheduled for reconciliation. The Merchant worker submits eligible watches
+              and withdraws listings that no longer qualify.
+            </p>
+          )}
           <ul className="space-y-2">
             {results?.map((r) => (
               <li key={r.productId} className="flex items-start gap-2 text-sm">
@@ -59,7 +67,7 @@ export function BulkSyncButton({ disabled }: { disabled?: boolean }) {
                 </div>
               </li>
             ))}
-            {results?.length === 0 && (
+            {results?.length === 0 && !report?.error && (
               <li className="text-sm text-muted-foreground">No products to sync.</li>
             )}
           </ul>

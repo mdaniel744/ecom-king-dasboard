@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as apparel from "../lib/merchant-apparel.ts";
+import * as merchantLocales from "../lib/merchant-locales.ts";
 
 const require = createRequire(import.meta.url);
 const store = { id: "00000000-0000-4000-8000-000000000001", name: "Apparel Store", domain: "store.example",
@@ -85,12 +86,15 @@ test("text editing retains word spaces, and sync normalizes slash spacing withou
 test("Merchant API sync sends apparel fields with uppercase enums and each variant's own details", async () => {
   const calls = [];
   const module = loadModule("../lib/google-merchant.ts", {
-    "google-auth-library": { JWT: class { async request(args) { calls.push(args); return { data: { name: "inserted" } }; } } },
+    "@/lib/merchant-api-client": { GoogleMerchantConfigError: class extends Error {}, getMerchantAuthClient: () => ({
+      async request(args) { calls.push(args); return { data: { name: "inserted" } }; },
+    }) },
+    "@/lib/kariv-gmc-policy": {},
     "@/lib/supabase-admin": {},
     "@/lib/merchant-rules": { checkProductForMerchant: () => [], hasBlockingIssues: () => false },
     "@/lib/html": { stripHtml: value => value },
     "@/lib/market-pricing": { convertPriceForMarket: async (amount, currency) => ({ amount, currency }) },
-    "@/lib/merchant-locales": {},
+    "@/lib/merchant-locales": merchantLocales,
     "@/lib/product-identifiers": { resolveProductMpn: p => p.mpn },
     "@/lib/merchant-apparel": apparel,
     "@/lib/merchant-translations": { selectMerchantTranslation: p => ({ name: p.name, description: p.description }), MERCHANT_TRANSLATION_FIELDS: [] },
@@ -119,6 +123,7 @@ test("XML feed keeps the full catalog when a legacy product uses Women as its sa
     return query;
   } };
   const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
+    "@/lib/merchant-locales": merchantLocales,
     "@/lib/supabase-admin": { supabaseAdmin: db },
     "@/lib/google-merchant": { buildProductLink: () => "https://store.example/products/cotton-shirt", getTranslationsByLocaleBatch: async () => new Map([product, legacy].map(p => [p.id, new Map([["en", { name: p.name, description: p.description }]])])) },
     "@/lib/market-pricing": { createMarketPriceConverter: async () => ({ convert: (amount, currency) => ({ amount, currency }) }) },
@@ -157,7 +162,9 @@ function productSaveFixture() {
     } } },
     "@/lib/slug": { slugify: value => value.toLowerCase().replaceAll(" ", "-") },
     "@/lib/google-merchant": { GoogleMerchantConfigError: class extends Error {}, GoogleMerchantValidationError: class extends Error {} },
-    "@/lib/merchant-rules": {}, "@/lib/merchant-locales": {}, "@/lib/market-pricing": {},
+    "@/lib/merchant-rules": {}, "@/lib/merchant-locales": merchantLocales, "@/lib/market-pricing": {},
+    "@/lib/kariv-gmc-queue": {},
+    "@/lib/merchant-product-type": { buildMerchantProductType: async () => null },
     "@/lib/validation": validation,
     "@/lib/action-result": { ok: () => ({ success: true }), toActionResult: error => ({ success: false, fieldErrors: error.fieldErrors }) },
     "@/lib/translate": { TranslationError: class extends Error {} },

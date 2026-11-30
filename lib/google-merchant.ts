@@ -1,11 +1,12 @@
 import "server-only";
-import { JWT } from "google-auth-library";
+import { deleteMerchantInput, getMerchantAuthClient, GoogleMerchantConfigError } from "@/lib/merchant-api-client";
+import { karivEligibilityIssue } from "@/lib/kariv-gmc-policy";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import type { Product, ProductCondition, Store } from "@/lib/types";
 import { checkProductForMerchant, hasBlockingIssues } from "@/lib/merchant-rules";
 import { stripHtml } from "@/lib/html";
 import { convertPriceForMarket } from "@/lib/market-pricing";
-import { defaultLocaleForMarket } from "@/lib/merchant-locales";
+import { defaultLocaleForMarket, getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
 import { resolveProductMpn } from "@/lib/product-identifiers";
 import { merchantApparelApiAttributes } from "@/lib/merchant-apparel";
 import {
@@ -23,7 +24,7 @@ const CONDITION_MAP: Record<ProductCondition, string> = {
   refurbished: "REFURBISHED",
 };
 
-export class GoogleMerchantConfigError extends Error {}
+export { GoogleMerchantConfigError };
 export class GoogleMerchantValidationError extends Error {}
 
 function getAccountId(store: Store): string {
@@ -44,49 +45,10 @@ function getDataSourceName(store: Store, accountId: string): string {
   return `accounts/${accountId}/dataSources/${store.google_merchant_datasource_id}`;
 }
 
-function getServiceAccountCredentials(): { client_email: string; private_key: string } {
-  const raw = process.env.GOOGLE_MERCHANT_SERVICE_ACCOUNT_KEY;
-  if (!raw) {
-    throw new GoogleMerchantConfigError(
-      "GOOGLE_MERCHANT_SERVICE_ACCOUNT_KEY is not set. Add the service account JSON key to .env."
-    );
-  }
-
-  try {
-    // Accept either raw JSON or base64-encoded JSON (base64 is safer for hosting env vars)
-    const decoded = raw.trimStart().startsWith("{")
-      ? raw
-      : Buffer.from(raw.trim(), "base64").toString("utf8");
-    const parsed = JSON.parse(decoded);
-    if (!parsed.client_email || !parsed.private_key) {
-      throw new Error("missing client_email or private_key");
-    }
-    return parsed;
-  } catch {
-    throw new GoogleMerchantConfigError(
-      "GOOGLE_MERCHANT_SERVICE_ACCOUNT_KEY is not valid JSON for a Google service account key."
-    );
-  }
-}
-
-let cachedClient: JWT | null = null;
-
-function getAuthClient(): JWT {
-  if (cachedClient) return cachedClient;
-
-  const credentials = getServiceAccountCredentials();
-  cachedClient = new JWT({
-    email: credentials.client_email,
-    key: credentials.private_key,
-    scopes: ["https://www.googleapis.com/auth/content"],
-  });
-  return cachedClient;
-}
-
 /**
  * A store's delivery markets (Google feed labels) paired with the locale(s)
- * actually submitted to Google for each one. Source language is always
- * included.
+ * actually submitted to Google for each one. Most stores include their
+ * source language. Kariv publishes only German offers to its German market.
  *
  * Locales come from google_push_locales, NOT enabled_locales directly —
  * those are two separate settings. enabled_locales controls what gets
@@ -100,9 +62,7 @@ function getAuthClient(): JWT {
  * silently submitted every translated language to Merchant Center the
  * moment a store enabled a translation, regardless of what was actually
  * checked under Push to Google.
- * The XML feed (Settings page's Feed URL card) intentionally does NOT use
- * this function — it still enumerates every enabled_locales combo, since a
- * store picks which feed URLs to actually add to Merchant Center by hand.
+ * Other stores can register XML feeds separately. Kariv uses the API only.
  *
  * A single-market store has nothing to disambiguate: every pushed locale is
  * a legitimate variant of that one market (STF, confirmed live: one NL
@@ -118,14 +78,11 @@ function getAuthClient(): JWT {
  * should see.
  */
 function getMarketLocaleCombos(store: Store): { market: string; locale: string }[] {
-  const markets =
-    store.google_feed_labels && store.google_feed_labels.length > 0
-      ? store.google_feed_labels
-      : [store.google_feed_label];
+  const markets = getMerchantFeedMarkets(store);
 
   const sourceLocale = store.google_content_language || "en";
   const pushLocales = store.google_push_locales ?? [];
-  const allLocales = Array.from(new Set([sourceLocale, ...pushLocales]));
+  const allLocales = getMerchantFeedLocales(store, Array.from(new Set([sourceLocale, ...pushLocales])));
 
   if (markets.length === 1) {
     return allLocales.map((locale) => ({ market: markets[0], locale }));
@@ -165,9 +122,10 @@ export async function getTranslationsByLocaleBatch(
   if (products.length === 0) return result;
 
   const sourceLocale = store.google_content_language.trim().toLowerCase();
-  const locales = [...new Set((requestedLocales ?? [
-    ...(store.enabled_locales ?? []), ...(store.google_push_locales ?? []),
-  ]).map((locale) => locale.trim().toLowerCase()))].filter((locale) => locale && locale !== sourceLocale);
+  const targetLocales = requestedLocales ?? [...(store.enabled_locales ?? []), ...(store.google_push_locales ?? [])];
+  const offeredLocales = getMerchantFeedLocales(store, [sourceLocale, ...targetLocales]);
+  const locales = [...new Set(offeredLocales.map((locale) => locale.trim().toLowerCase()))]
+    .filter((locale) => locale && locale !== sourceLocale);
   const rows = locales.length ? await loadMerchantTranslationRows(
     products.map((product) => product.id),
     async (ids, from, to) => await supabaseAdmin
@@ -195,7 +153,9 @@ export async function getTranslationsByLocaleBatch(
       google_description: stripHtml(product.google_description || ""),
     };
     const map = new Map<string, TranslatedFields>();
-    map.set(sourceLocale, selectMerchantTranslation(plainProduct, sourceLocale, sourceLocale, new Map())!);
+    if (offeredLocales.includes(sourceLocale)) {
+      map.set(sourceLocale, selectMerchantTranslation(plainProduct, sourceLocale, sourceLocale, new Map())!);
+    }
     for (const locale of locales) {
       const fields = selectMerchantTranslation(plainProduct, sourceLocale, locale,
         byProductLocale.get(`${product.id}:${locale}`) ?? new Map());
@@ -236,6 +196,12 @@ export async function getTranslationsByLocaleBatch(
  * via the XML feed.
  */
 export function buildProductLink(store: Store, product: Product, locale: string, localizedSlug?: string): string {
+  if (isKarivMerchantStore(store)) {
+    // Kariv keeps the same canonical slug across languages, including the
+    // legacy title-derived slug for products imported before slugs were saved.
+    const slug = product.slug || product.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || product.id;
+    return `https://24kariv.com/${locale}/product/${encodeURIComponent(slug)}`;
+  }
   const base = store.domain!.startsWith("http") ? store.domain! : `https://${store.domain}`;
   const trimmedBase = base.replace(/\/$/, "");
   const isSource = locale === store.google_content_language;
@@ -281,8 +247,8 @@ async function fetchLinkStatus(url: string): Promise<Omit<LinkCheckResult, "mark
  * sync (API push and XML feed) both rely on.
  */
 export async function checkProductLinks(store: Store, product: Product): Promise<LinkCheckResult[]> {
-  const markets = store.google_feed_labels?.length ? store.google_feed_labels : [store.google_feed_label];
-  const locales = Array.from(new Set([store.google_content_language, ...(store.enabled_locales ?? [])]));
+  const markets = getMerchantFeedMarkets(store);
+  const locales = getMerchantFeedLocales(store, Array.from(new Set([store.google_content_language, ...(store.enabled_locales ?? [])])));
   const textByLocale = await getTranslationsByLocale(store, product);
 
   const results: LinkCheckResult[] = [];
@@ -395,10 +361,21 @@ export async function upsertGoogleProduct(
   product: Product,
   productType?: string | null
 ) {
+  const kariv = isKarivMerchantStore(store);
+  if (kariv) {
+    if (product.store_id !== store.id || !WATCH_UUID.test(product.id)) {
+      throw new GoogleMerchantValidationError("A Kariv submission requires a watch UUID belonging to this store.");
+    }
+    const reason = karivEligibilityIssue(product);
+    if (reason) throw new GoogleMerchantValidationError(reason);
+  }
+  const combos = getMarketLocaleCombos(store);
+  if (!combos.length) {
+    throw new GoogleMerchantConfigError("Configure Germany (DE) as a delivery market before syncing German offers.");
+  }
   const accountId = getAccountId(store);
   const dataSource = getDataSourceName(store, accountId);
-  const client = getAuthClient();
-  const combos = getMarketLocaleCombos(store);
+  const client = getMerchantAuthClient();
   const textByLocale = await getTranslationsByLocale(store, product);
 
   const results: { market: string; locale: string; name?: string; error?: string }[] = [];
@@ -418,6 +395,9 @@ export async function upsertGoogleProduct(
       });
       results.push({ market: feedLabel, locale, name: (res.data as { name: string }).name });
     } catch (err) {
+      if (kariv && err instanceof GoogleMerchantValidationError) {
+        throw new GoogleMerchantValidationError(`[${locale}/${feedLabel}] ${err.message}`);
+      }
       const message = err instanceof Error ? err.message : String(err);
       results.push({ market: feedLabel, locale, error: message });
     }
@@ -438,24 +418,74 @@ export async function upsertGoogleProduct(
   return { name: primary?.name ?? "" };
 }
 
+type InputIdentity = { offerId: string; contentLanguage: string; feedLabel: string };
+const WATCH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export class KarivGoogleDeleteError extends Error {
+  readonly deleted: number;
+  readonly absent: number;
+
+  constructor(identity: InputIdentity, counts: { deleted: number; absent: number }, cause: unknown) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    super(`Merchant delete failed [${identity.contentLanguage}/${identity.feedLabel}]: ${message}`, { cause });
+    this.deleted = counts.deleted;
+    this.absent = counts.absent;
+  }
+}
+
+export function deleteProductInput(store: Store, identity: InputIdentity): Promise<"deleted" | "absent"> {
+  const accountId = getAccountId(store);
+  return deleteMerchantInput(accountId, getDataSourceName(store, accountId), identity);
+}
+
+export async function deleteKarivGoogleOffers(store: Store, productId: string, storedInputName?: string | null) {
+  if (!isKarivMerchantStore(store) || !WATCH_UUID.test(productId)) {
+    throw new GoogleMerchantValidationError("Deleting Kariv offers requires the Kariv store and its watch UUID.");
+  }
+  // Previously submitted English inputs remain removable after narrowing the
+  // current store settings to German. A saved primary input may give another
+  // historical combination; only use it for this account and this watch.
+  const pairs = new Set(["de~DE", "en~DE"]);
+  const prefix = `accounts/${getAccountId(store)}/productInputs/`;
+  if (storedInputName?.startsWith(prefix)) {
+    const key = storedInputName.slice(prefix.length);
+    const decoded = /^[\w-]+$/.test(key) ? Buffer.from(key, "base64url").toString("utf8") : key;
+    const parts = decoded.split("~");
+    if (parts.length === 3 && parts[2] === productId && /^[a-z]{2}$/.test(parts[0]) && /^[A-Z0-9_-]{1,20}$/.test(parts[1])) {
+      pairs.add(`${parts[0]}~${parts[1]}`);
+    }
+  }
+  const count = { deleted: 0, absent: 0 };
+  for (const pair of pairs) {
+    const [contentLanguage, feedLabel] = pair.split("~");
+    const identity = { contentLanguage, feedLabel, offerId: productId };
+    try {
+      const state = await deleteProductInput(store, identity);
+      count[state]++;
+    } catch (cause) {
+      throw new KarivGoogleDeleteError(identity, count, cause);
+    }
+  }
+  return count;
+}
+
 export async function deleteGoogleProduct(store: Store, productId: string) {
+  if (isKarivMerchantStore(store)) return deleteKarivGoogleOffers(store, productId);
+  // Existing callers for other stores use best-effort removal. The Kariv
+  // worker above needs exact counts and retries any unconfirmed deletion.
   const accountId = getAccountId(store);
   const dataSource = getDataSourceName(store, accountId);
-  const client = getAuthClient();
-  const combos = getMarketLocaleCombos(store);
-
-  for (const { market: feedLabel, locale } of combos) {
-    const productInputName = `${locale}~${feedLabel}~${productId}`;
+  const client = getMerchantAuthClient();
+  for (const { market: feedLabel, locale: contentLanguage } of getMarketLocaleCombos(store)) {
+    const name = `${contentLanguage}~${feedLabel}~${productId}`;
     try {
       await client.request({
-        url: `${MERCHANT_API_BASE}/accounts/${accountId}/productInputs/${productInputName}?dataSource=${encodeURIComponent(dataSource)}`,
+        url: `${MERCHANT_API_BASE}/accounts/${accountId}/productInputs/${name}?dataSource=${encodeURIComponent(dataSource)}`,
         method: "DELETE",
         timeout: 25000,
       });
     } catch {
-      // Best-effort per combination — a listing that was never actually
-      // submitted for this market/locale will 404 on delete, which is
-      // expected, not a failure worth surfacing.
+      // A configured combination may never have been submitted.
     }
     await sleep(COMBO_DELAY_MS);
   }
