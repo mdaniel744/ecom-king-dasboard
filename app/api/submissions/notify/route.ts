@@ -194,6 +194,14 @@ const UNLOADING_METHOD_LABELS: Record<string, string> = {
   delivery_with_unload: "Delivery (with unloading help)",
 };
 
+// Mietboxs' quote form: details.unloading values.
+const MIETBOXS_UNLOADING_LABELS: Record<string, string> = {
+  beratung: "Advice requested",
+  kippfahrzeug: "Tipper truck (Abroller)",
+  kran: "Crane truck",
+  selbst: "Customer unloads",
+};
+
 function notificationDetails(type: NotificationType, row: Record<string, unknown>): NotificationDetails {
   if (type === "inquiry") {
     const details = asRecord(row.details);
@@ -208,10 +216,17 @@ function notificationDetails(type: NotificationType, row: Record<string, unknown
     // container_size is the fallback marker that's always present on a real quote row either way.
     const pricing = asRecord(details.pricing);
     const hasContainerSpec = typeof details.container_size === "string" && details.container_size.trim();
-    const isNestedQuote =
-      !isFlatQuote && source !== "kontakt-form" && (Object.keys(pricing).length > 0 || hasContainerSpec);
+    // Multi-item Merkliste shape (e.g. Mietboxs): details.source = "quote_request",
+    // details.items = [{sku, title, quantity}], details.postcode / unloading / country. No prices.
+    const isMultiItemQuote = !isFlatQuote && source === "quote_request" && Array.isArray(details.items);
 
-    const isQuote = isFlatQuote || isNestedQuote;
+    const isNestedQuote =
+      !isFlatQuote &&
+      !isMultiItemQuote &&
+      source !== "kontakt-form" &&
+      (Object.keys(pricing).length > 0 || hasContainerSpec);
+
+    const isQuote = isFlatQuote || isNestedQuote || isMultiItemQuote;
 
     let lineItems: LineItem[] | null = null;
     let totalLabel: string | null = null;
@@ -247,6 +262,18 @@ function notificationDetails(type: NotificationType, row: Record<string, unknown
       }
       // pricing present but gross_subtotal null (shouldn't happen if unit_price is set, but
       // guards against a partially-populated row): leave total/totalLabel null, table still renders.
+    } else if (isMultiItemQuote) {
+      const items = (details.items as unknown[]).slice(0, 20).map((item) => asRecord(item));
+      lineItems = items.length
+        ? items.map((item) => ({
+            name: text(item.title, text(item.sku, "Container")),
+            url: null,
+            sku: typeof item.sku === "string" ? item.sku : null,
+            unitPrice: null,
+            qty: Number(item.quantity) || 1,
+            lineTotal: null,
+          }))
+        : null;
     }
     // isNestedQuote but no pricing.product_title (pricing was null/not computed): lineItems stays
     // null — no product table, but heading is still "New quote request" and extraRows below cover
@@ -292,6 +319,12 @@ function notificationDetails(type: NotificationType, row: Record<string, unknown
       }
       if (text(details.desired_delivery_date, "")) {
         extraRows.push({ label: "Desired delivery date", value: text(details.desired_delivery_date) });
+      }
+    } else if (isMultiItemQuote) {
+      if (text(details.postcode, "")) extraRows.push({ label: "Delivery postcode", value: text(details.postcode) });
+      if (text(details.country, "")) extraRows.push({ label: "Country", value: text(details.country) });
+      if (typeof details.unloading === "string" && MIETBOXS_UNLOADING_LABELS[details.unloading]) {
+        extraRows.push({ label: "Unloading", value: MIETBOXS_UNLOADING_LABELS[details.unloading] });
       }
     } else if (text(details.subject, "")) {
       // Contact-form submissions (e.g. diecontainers' kontakt-form) carry a customer-chosen
