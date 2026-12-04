@@ -76,6 +76,7 @@ export async function prepareProductContentForSave({
       categoryPath,
       storeId: store.id,
       isHtml: fieldName === "description",
+      preserveListingVoice: fieldName === "description",
     });
     incomingTranslations.push({ fieldName, locale: actualLocale, value });
   }

@@ -26,6 +26,7 @@ type TranslateParams = {
    * than a plain string — adds explicit tag-preservation instructions so
    * DeepSeek translates only the visible text and leaves markup untouched. */
   isHtml?: boolean;
+  preserveListingVoice?: boolean;
 };
 
 type GlossaryRow = {
@@ -126,6 +127,7 @@ export async function translateText({
   categoryPath,
   storeId,
   isHtml,
+  preserveListingVoice,
 }: TranslateParams): Promise<string> {
   if (!text.trim()) return "";
 
@@ -141,7 +143,10 @@ export async function translateText({
     `Translate the user's text from "${sourceLocale}" to "${targetLocale}".`,
     `This text is a "${fieldRole}" on an online store product/category page.`,
     categoryPath ? `It belongs to the category "${categoryPath}" — use terminology appropriate to that industry.` : null,
-    `Keep tone and length appropriate for e-commerce. Preserve any numbers, units, and proper nouns exactly.`,
+    preserveListingVoice
+      ? `Keep the original author's voice, point of view and qualifications. Preserve personal observations and the existing sections. Do not introduce generic seller attribution, new headings or new claims.`
+      : `Keep tone and length appropriate for e-commerce.`,
+    `Preserve any numbers, units, and proper nouns exactly.`,
     `Preserve brand and official model names, but translate all surrounding descriptive words, including materials, colors, condition, dial, strap, box and papers. Do not treat an entire product or SEO title as a proper noun.`,
     `Translate short descriptions, SEO titles and SEO descriptions completely; do not repeat the source text or introduce new claims.`,
     glossaryInstructions,

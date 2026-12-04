@@ -56,6 +56,7 @@ export default async function EditProductPage({
 
   return (
     <ProductForm
+      storeId={store.id}
       action={updateProduct.bind(null, id)}
       product={product as Product}
       categories={(categories ?? []) as Category[]}

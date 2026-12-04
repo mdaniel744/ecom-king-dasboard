@@ -31,6 +31,7 @@ function fixture(seed = [], { readError = false, beforeSave } = {}) {
     return query;
   } };
   const imports = { "server-only": {}, "@/lib/supabase-admin": { supabaseAdmin: client },
+    "@/lib/tenant-ids": { KARIV_GLAMOUR_STORE_ID: "kariv" },
     "@/lib/translation-quality": quality, "@/lib/slug": { slugify: (value) => value.toLowerCase() },
     "@/lib/translate": { translateText: async (args) => {
       calls.push(args); beforeSave?.(rows, args); return `${args.targetLocale}: ${args.text}`;
@@ -46,6 +47,15 @@ function fixture(seed = [], { readError = false, beforeSave } = {}) {
 }
 const fields = { short_description: "Short summary", meta_title: "SEO title", meta_description: "SEO description" };
 const input = { store: { id: "kariv", google_content_language: "en", enabled_locales: ["de", "cs"] }, entityType: "product", entityId: "watch", fields, onlyMissing: true };
+
+test("only Kariv marketplace product descriptions receive the listing voice translation instructions", async () => {
+  for (const [storeId, entityType, preserve] of [["kariv", "product", true], ["other", "product", false], ["kariv", "category", false]]) {
+    const f = fixture();
+    await f.sync({ ...input, store: { ...input.store, id: storeId }, entityType, fields: { description: "<p>My first chronograph.</p>" }, htmlFields: ["description"] });
+    assert.equal(f.calls.length, 2);
+    assert.ok(f.calls.every(call => call.preserveListingVoice === preserve && call.isHtml));
+  }
+});
 
 test("the actual sync saves all three fields into German and Czech translation rows", async () => {
   const f = fixture();

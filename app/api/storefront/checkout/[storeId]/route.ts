@@ -1,3 +1,5 @@
+import { isKarivEligible } from "@/lib/kariv-gmc-policy";
+import { readKarivTransactionalListings } from "@/lib/kariv-transactional-listings";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -5,7 +7,7 @@ import {
   createMarketPriceConverter,
   CurrencyConversionError,
 } from "@/lib/market-pricing";
-import { getStoreMarkets, resolveRequestedStorefrontMarket } from "@/lib/merchant-locales";
+import { getStoreMarkets, isKarivMerchantStore, resolveRequestedStorefrontMarket } from "@/lib/merchant-locales";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import {
   asCustomerAddress,
@@ -178,6 +180,8 @@ export async function POST(
   }
   const store = storeData as PricingStore;
 
+  const kariv = isKarivMerchantStore(store);
+  const orderLocale = kariv ? "de" : parsed.data.locale;
   const configuredMarkets = getStoreMarkets(store);
   if (parsed.data.market && !configuredMarkets.includes(parsed.data.market)) {
     console.error(
@@ -200,8 +204,7 @@ export async function POST(
     return json(
       {
         error:
-          `The storefront locale/market selection is not enabled for this store. ` +
-          "For Kariv, Czech uses CZ/CZK while English and German use DE/EUR.",
+          "The storefront locale/market selection is not enabled for this store.",
       },
       { status: 422 }
     );
@@ -223,9 +226,10 @@ export async function POST(
   }
 
   const productIds = Array.from(new Set(parsed.data.lineItems.map((item) => item.productId)));
-  const { data: productData, error: productError } = await supabaseAdmin
-    .from("products")
-    .select("id, name, slug, price, sale_price, currency, images, condition, brand, sku, attributes, status, store_id")
+  const table = supabaseAdmin.from("products");
+  const productQuery = kariv ? table.select("*")
+    : table.select("id, name, slug, price, sale_price, currency, images, condition, brand, sku, attributes, status, store_id");
+  const { data: productData, error: productError } = await productQuery
     .eq("store_id", store.id)
     .in("id", productIds);
 
@@ -255,27 +259,43 @@ export async function POST(
   }
 
   try {
-    const converter = await createMarketPriceConverter(
-      market,
-      store,
-      parsed.data.lineItems.map((item) => productsById.get(item.productId)!.currency)
-    );
+    const listings = kariv ? await readKarivTransactionalListings(supabaseAdmin, store.id, productData as Product[]) : null;
+    if (listings) {
+      const quantities = new Map<string, number>();
+      for (const item of parsed.data.lineItems) quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity);
+      for (const [id, quantity] of quantities) {
+        const product = listings.get(id)?.product;
+        if (!product || !isKarivEligible(product) || (product.stock_quantity ?? 0) < quantity || !(product.price && product.price > 0)) {
+          return json({ error: "Diese Uhr ist in der gewünschten Menge nicht mehr verfügbar." }, { status: 409 });
+        }
+      }
+    }
+    const converter = await createMarketPriceConverter(market, store, parsed.data.lineItems.map((item) => productsById.get(item.productId)!.currency));
 
     const lineItems: OrderLineItem[] = parsed.data.lineItems.map((item) => {
       const product = productsById.get(item.productId)!;
-      const sourcePrice = product.sale_price ?? product.price!;
+      const listing = listings?.get(product.id);
+      const price = product.price!;
+      const sourcePrice = listing
+        ? (product.sale_price != null && product.sale_price > 0 && product.sale_price < price ? product.sale_price : price)
+        : product.sale_price ?? price;
       const converted = converter.convert(sourcePrice, product.currency);
-      const lineSubtotal = Math.round(converted.netAmount * item.quantity * 100) / 100;
-      const lineTaxAmount = Math.round(lineSubtotal * (converter.vatRate / 100) * 100) / 100;
+      const gross = Math.round(converted.amount * item.quantity * 100) / 100;
+      const lineSubtotal = listing
+        ? Math.round(gross / (1 + converter.vatRate / 100) * 100) / 100
+        : Math.round(converted.netAmount * item.quantity * 100) / 100;
+      const lineTaxAmount = listing
+        ? Math.round((gross - lineSubtotal) * 100) / 100
+        : Math.round(lineSubtotal * (converter.vatRate / 100) * 100) / 100;
       return {
         product_id: product.id,
-        title: product.name,
+        title: listing?.publication.title || product.name,
         price: converted.netAmount,
         currency: converter.currency,
-        image: product.images?.[0] ?? null,
+        image: listing?.publication.images?.[0] || product.images?.[0] || null,
         quantity: item.quantity,
         product_url:
-          buildStorefrontProductUrl(store, product, parsed.data.locale) || item.productUrl || null,
+          listing?.canonical || buildStorefrontProductUrl(store, product, parsed.data.locale) || item.productUrl || null,
         sku: product.sku,
         attributes: {
           ...(product.attributes ?? {}),
@@ -330,7 +350,7 @@ export async function POST(
         total_amount: totalAmount,
         currency: converter.currency,
         market,
-        locale: parsed.data.locale || null,
+        locale: orderLocale || null,
         delivery_method: parsed.data.deliveryMethod || null,
         form_data: {
           ...asFormFieldData(parsed.data.formFields),
@@ -338,7 +358,7 @@ export async function POST(
             calculated_by: "dashboard_server",
             calculated_at: new Date().toISOString(),
             market,
-            locale: parsed.data.locale || store.google_content_language,
+            locale: orderLocale || store.google_content_language,
             order_currency: converter.currency,
             rate_sources: Array.from(
               new Set(lineItems.map((item) => item.rate_source).filter(Boolean))

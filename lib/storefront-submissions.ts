@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { CustomerAddress, FormFieldData, Product, Store } from "@/lib/types";
+import { isKarivMerchantStore } from "@/lib/merchant-locales";
+import { karivProductUrl } from "@/lib/kariv-product-url";
 
 export const formFieldValueSchema = z.union([
   z.string().trim().max(4000),
@@ -38,6 +40,7 @@ export const customerAddressSchema = z
 
 type ProductLinkStore = Pick<
   Store,
+  | "id"
   | "domain"
   | "google_content_language"
   | "enabled_locales"
@@ -48,9 +51,11 @@ type ProductLinkStore = Pick<
 
 export function buildStorefrontProductUrl(
   store: ProductLinkStore,
-  product: Pick<Product, "slug">,
-  requestedLocale?: string
+  product: Pick<Product, "id" | "slug">,
+  requestedLocale?: string,
+  germanSlug?: string
 ) {
+  if (isKarivMerchantStore(store)) return karivProductUrl(product, germanSlug);
   if (!store.domain) return null;
 
   const sourceLocale = store.google_content_language || "en";

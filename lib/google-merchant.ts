@@ -1,4 +1,5 @@
 import "server-only";
+import { karivProductUrl } from "@/lib/kariv-product-url";
 import { getMerchantAuthClient, GoogleMerchantConfigError } from "@/lib/merchant-api-client";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import type { Product, ProductCondition, Store } from "@/lib/types";
@@ -10,6 +11,7 @@ import { resolveProductMpn } from "@/lib/product-identifiers";
 import { merchantApparelApiAttributes } from "@/lib/merchant-apparel";
 import {
   loadMerchantTranslationRows,
+  generatedMerchantFields,
   MERCHANT_TRANSLATION_FIELDS,
   selectMerchantTranslation,
   type TranslatedFields,
@@ -125,25 +127,41 @@ export async function getTranslationsByLocaleBatch(
   const offeredLocales = getMerchantFeedLocales(store, [sourceLocale, ...targetLocales]);
   const locales = [...new Set(offeredLocales.map((locale) => locale.trim().toLowerCase()))]
     .filter((locale) => locale && locale !== sourceLocale);
-  const rows = locales.length ? await loadMerchantTranslationRows(
+  // German may already be the base language. Read the exact Merchant fields
+  // there too so the XML can identify generated copy even for source text.
+  const germanProvenance = isKarivMerchantStore(store) && offeredLocales.includes("de");
+  const readLocales = germanProvenance && sourceLocale === "de" ? [...locales, "de"] : locales;
+  const fieldsToRead = germanProvenance && !locales.length ? ["google_title", "google_description"] : [...MERCHANT_TRANSLATION_FIELDS];
+  const rows = readLocales.length ? await loadMerchantTranslationRows(
     products.map((product) => product.id),
-    async (ids, from, to) => await supabaseAdmin
-      .from("translations")
-      .select("entity_id, locale, field_name, value", { count: "exact" })
-      .eq("store_id", store.id)
-      .eq("entity_type", "product")
-      .in("entity_id", ids)
-      .in("locale", locales)
-      .in("field_name", [...MERCHANT_TRANSLATION_FIELDS])
-      .order("id")
-      .range(from, to)
+    async (ids, from, to) => {
+      const table = supabaseAdmin.from("translations");
+      const query = germanProvenance
+        ? table.select("entity_id, locale, field_name, value, translator", { count: "exact" })
+        : table.select("entity_id, locale, field_name, value", { count: "exact" });
+      return await query.eq("store_id", store.id)
+        .eq("entity_type", "product")
+        .in("entity_id", ids)
+        .in("locale", readLocales)
+        .in("field_name", fieldsToRead)
+        .order("id")
+        .range(from, to);
+    }
   ) : [];
   const byProductLocale = new Map<string, Map<string, string>>();
+  const generatedGerman = new Map<string, Map<string, string>>();
   for (const row of rows) {
     const key = `${row.entity_id}:${row.locale}`;
     const fields = byProductLocale.get(key) ?? new Map<string, string>();
-    fields.set(row.field_name, stripHtml(row.value));
+    const value = stripHtml(row.value);
+    fields.set(row.field_name, value);
     byProductLocale.set(key, fields);
+    if (germanProvenance && row.locale === "de" && row.translator === "ai" &&
+        (row.field_name === "google_title" || row.field_name === "google_description")) {
+      const overrides = generatedGerman.get(row.entity_id) ?? new Map<string, string>();
+      overrides.set(row.field_name, value);
+      generatedGerman.set(row.entity_id, overrides);
+    }
   }
   for (const product of products) {
     const plainProduct = {
@@ -159,6 +177,11 @@ export async function getTranslationsByLocaleBatch(
       const fields = selectMerchantTranslation(plainProduct, sourceLocale, locale,
         byProductLocale.get(`${product.id}:${locale}`) ?? new Map());
       if (fields) map.set(locale, fields);
+    }
+    const german = map.get("de");
+    const provenance = generatedGerman.get(product.id);
+    if (german && provenance) {
+      Object.assign(german, generatedMerchantFields(plainProduct, german, provenance));
     }
     result.set(product.id, map);
   }
@@ -196,10 +219,7 @@ export async function getTranslationsByLocaleBatch(
  */
 export function buildProductLink(store: Store, product: Product, locale: string, localizedSlug?: string): string {
   if (isKarivMerchantStore(store)) {
-    // Kariv keeps the same canonical slug across languages, including the
-    // legacy title-derived slug for products imported before slugs were saved.
-    const slug = product.slug || product.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || product.id;
-    return `https://24kariv.com/${locale}/product/${encodeURIComponent(slug)}`;
+    return karivProductUrl(product, localizedSlug);
   }
   const base = store.domain!.startsWith("http") ? store.domain! : `https://${store.domain}`;
   const trimmedBase = base.replace(/\/$/, "");

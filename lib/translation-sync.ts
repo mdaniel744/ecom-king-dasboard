@@ -1,4 +1,5 @@
 import "server-only";
+import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { translateText } from "@/lib/translate";
 import { slugify } from "@/lib/slug";
@@ -182,6 +183,7 @@ export async function syncTranslations({
             categoryPath,
             storeId: store.id,
             isHtml: htmlFields.includes(fieldName),
+            preserveListingVoice: entityType === "product" && store.id === KARIV_GLAMOUR_STORE_ID && fieldName === "description",
           });
 
           if (!await saveTranslation(locale, fieldName, translated)) {

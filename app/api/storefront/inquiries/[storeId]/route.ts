@@ -1,3 +1,6 @@
+import { readKarivTransactionalListings } from "@/lib/kariv-transactional-listings";
+import { isKarivMerchantStore } from "@/lib/merchant-locales";
+import { isKarivEligible } from "@/lib/kariv-gmc-policy";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -140,21 +143,40 @@ export async function POST(
   const store = storeData as InquiryStore;
 
   let product: InquiryProduct | null = null;
+  const kariv = isKarivMerchantStore(store);
+  if (kariv && !parsed.data.productId) return json({ error: "Bitte wählen Sie ein verfügbares Angebot aus." }, { status: 422 });
+  let canonical: string | undefined;
   let categoryName: string | null = null;
   if (parsed.data.productId) {
-    const { data: productData, error: productError } = await supabaseAdmin
-      .from("products")
-      .select(
-        "id, store_id, category_id, name, slug, sku, price, currency, images, attributes, status"
-      )
+    const table = supabaseAdmin.from("products");
+    const productQuery = kariv ? table.select("*")
+      : table.select("id, store_id, category_id, name, slug, sku, price, currency, images, attributes, status");
+    const { data: productData, error: productError } = await productQuery
       .eq("id", parsed.data.productId)
       .eq("store_id", store.id)
       .maybeSingle();
 
-    if (productError || !productData) {
+    if (productError) return json({ error: "The selected product could not be verified." }, { status: 503 });
+    if (!productData) {
       return json({ error: "The selected product could not be found." }, { status: 404 });
     }
     product = productData as InquiryProduct;
+    if (kariv) {
+      try {
+        const listings = await readKarivTransactionalListings(supabaseAdmin, store.id, [productData as Product]);
+        const listing = listings.get(product.id);
+        if (!listing || !isKarivEligible(listing.product) || !(product.price && product.price > 0)) {
+          return json({ error: "Dieses Angebot ist derzeit nicht verfügbar." }, { status: 404 });
+        }
+        canonical = listing.canonical;
+        const sale = listing.product.sale_price;
+        product = { ...product, price: sale != null && sale > 0 && sale < product.price ? sale : product.price,
+          name: listing.publication.title, images: listing.publication.images };
+      } catch (error) {
+        console.error("Inquiry publication lookup failed:", error);
+        return json({ error: "Das Angebot konnte nicht geprüft werden." }, { status: 503 });
+      }
+    }
 
     if (product.category_id) {
       const { data: category } = await supabaseAdmin
@@ -180,7 +202,7 @@ export async function POST(
     type: parsed.data.productType || categoryName,
     sku: product?.sku ?? null,
     url:
-      (product ? buildStorefrontProductUrl(store, product, parsed.data.locale) : null) ||
+      canonical || (product ? buildStorefrontProductUrl(store, product, parsed.data.locale) : null) ||
       parsed.data.productUrl ||
       null,
     image: product?.images?.[0] || parsed.data.productImage || null,

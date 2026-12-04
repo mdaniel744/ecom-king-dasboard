@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
+import * as karivLinks from "../lib/kariv-product-url.ts";
 import * as apparel from "../lib/merchant-apparel.ts";
 import * as merchantLocales from "../lib/merchant-locales.ts";
 
@@ -86,6 +87,7 @@ test("text editing retains word spaces, and sync normalizes slash spacing withou
 test("Merchant API sync sends apparel fields with uppercase enums and each variant's own details", async () => {
   const calls = [];
   const module = loadModule("../lib/google-merchant.ts", {
+    "@/lib/kariv-product-url": karivLinks,
     "@/lib/merchant-api-client": { GoogleMerchantConfigError: class extends Error {}, getMerchantAuthClient: () => ({
       async request(args) { calls.push(args); return { data: { name: "inserted" } }; },
     }) },
@@ -125,6 +127,7 @@ test("XML feed keeps the full catalog when a legacy product uses Women as its sa
   const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
     "@/lib/merchant-locales": merchantLocales,
     "@/lib/kariv-gmc-policy": {}, "@/lib/kariv-gmc-guard": {},
+    "@/lib/kariv-marketplace-dealers": {}, "@/lib/kariv-merchant-offers": {}, "@/lib/kariv-public-inventory": {},
     "@/lib/supabase-admin": { supabaseAdmin: db },
     "@/lib/google-merchant": { buildProductLink: () => "https://store.example/products/cotton-shirt", getTranslationsByLocaleBatch: async () => new Map([product, legacy].map(p => [p.id, new Map([["en", { name: p.name, description: p.description }]])])) },
     "@/lib/market-pricing": { createMarketPriceConverter: async () => ({ convert: (amount, currency) => ({ amount, currency }) }) },

@@ -152,12 +152,6 @@ export function resolveStorefrontMarket(
   return null;
 }
 
-const KARIV_MARKET_BY_LOCALE: Record<string, string> = {
-  en: "DE",
-  de: "DE",
-  cs: "CZ",
-};
-
 export function isKarivMerchantStore(store: Pick<Store, "id">): boolean {
   return store.id === KARIV_GLAMOUR_STORE_ID;
 }
@@ -169,16 +163,12 @@ export function getMerchantFeedLocales(store: Pick<Store, "id">, locales: string
 export function getMerchantFeedMarkets(store: StoreMarkets & Pick<Store, "id">): string[] {
   const configured = getStoreMarkets(store);
   if (!isKarivMerchantStore(store)) return configured;
-  const germanMarket = KARIV_MARKET_BY_LOCALE.de;
-  return configured.includes(germanMarket) ? [germanMarket] : [];
+  return configured.includes("DE") ? ["DE"] : [];
 }
 
 /**
  * Resolves the market a public price/checkout request is allowed to use.
- * Kariv is intentionally stricter than the generic multi-tenant behavior:
- * its selected storefront language is the only currency switch. An explicit
- * market cannot turn English or German into CZK, and country/IP data is never
- * consulted here.
+ * New Kariv purchases use its German storefront market.
  */
 export function resolveRequestedStorefrontMarket(
   store: LocaleMarketStore & Pick<Store, "id">,
@@ -188,12 +178,10 @@ export function resolveRequestedStorefrontMarket(
   const markets = getStoreMarkets(store);
   const explicitMarket = requestedMarket?.trim().toUpperCase();
 
-  if (store.id === KARIV_GLAMOUR_STORE_ID) {
-    const locale = (requestedLocale || store.google_content_language).trim().toLowerCase().split("-")[0];
-    const expectedMarket = KARIV_MARKET_BY_LOCALE[locale];
-    if (!expectedMarket || !markets.includes(expectedMarket)) return null;
-    if (explicitMarket && explicitMarket !== expectedMarket) return null;
-    return expectedMarket;
+  if (isKarivMerchantStore(store)) {
+    const language = requestedLocale?.trim().toLowerCase().split("-")[0] || "de";
+    if (language !== "de" || (explicitMarket && explicitMarket !== "DE")) return null;
+    return markets.includes("DE") ? "DE" : null;
   }
 
   if (explicitMarket) return markets.includes(explicitMarket) ? explicitMarket : null;

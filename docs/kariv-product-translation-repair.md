@@ -91,5 +91,5 @@ Applying requires `DEEPSEEK_API_KEY`. It runs at most two products concurrently,
 2. Audit all products and confirm primary product text is English.
 3. Confirm the protected Cartier English and German values exactly match the backup.
 4. Run the German backfill when the translation provider key is available.
-5. Check representative `/en/product/...` and `/de/product/...` pages, cards, search metadata, and sitemap output.
+5. Check representative German `/product/...` pages, cards, search metadata and sitemap entries. Follow each historical locale URL to verify its final German product URL.
 6. Purge or revalidate the external storefront cache before judging public results.

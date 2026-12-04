@@ -5,6 +5,9 @@ import { auth } from "@clerk/nextjs/server";
 import { validate } from "@/lib/validation";
 import { ok, toActionResult, type ActionResult } from "@/lib/action-result";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { getCurrentStore } from "@/lib/get-current-store";
+import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
+import { KARIV_LISTING_GUIDE, KARIV_LISTING_ROLE, readKarivListingResult } from "@/lib/kariv-listing-copy";
 import {
   validateProductDescription,
   type GmcDescriptionValidation,
@@ -16,10 +19,12 @@ import {
 } from "@/lib/product-description-writing";
 
 const aiWriteSchema = z.object({
-  text: z.string().trim().min(1, "Enter some text first.").max(5000, "Text is too long."),
+  text: z.string().trim().min(1, "Enter some text first.").max(24_000, "Text is too long."),
   targetLocale: z.string().trim().min(2).max(10),
   sourceLocale: z.string().trim().min(2).max(10),
   fieldRole: z.string().trim().min(1).max(50),
+}).refine(input => input.fieldRole === KARIV_LISTING_ROLE || input.text.length <= 5000, {
+  path: ["text"], message: "Text is too long.",
 });
 
 // Per-field SEO instructions — what DeepSeek optimises for beyond just translating.
@@ -27,6 +32,7 @@ const SEO_GUIDE: Record<string, string> = {
   name: "Output only a clean product title using this order where the facts are supplied: Brand + Model or Product Type + Key Attribute, Colour, or Size. Aim for 50–70 characters. Use plain factual language with no ALL CAPS, filler adjectives, promotional wording, or unsupported keywords.",
   short_description: "Output a factual product summary of no more than 155 characters. Use one or two sentences covering only the supplied product type, intended use, and most important physical attributes. Do not use promotional language.",
   description: PRODUCT_DESCRIPTION_WRITING_GUIDE,
+  [KARIV_LISTING_ROLE]: KARIV_LISTING_GUIDE,
   meta_title: "Output a page title tag. Maximum 60 characters. Put the primary keyword early. Descriptive and specific. No clickbait.",
   meta_description: "Output a factual meta description of 140–155 characters. Put the primary product entity early and summarise only supplied attributes. Do not include calls to action, promotional claims, prices, shipping, or guarantees.",
   google_title: "Output only a Google Shopping product title using this order where supplied: Brand + Model or Product Type + Key Attribute, Colour, or Size. Maximum 150 characters. Use factual language with no promotion or keyword stuffing.",
@@ -76,6 +82,15 @@ export async function aiWriteField(
     if (!apiKey) throw new Error("AI writing is not configured — DEEPSEEK_API_KEY is missing.");
 
     const fields = validate(aiWriteSchema, { text, targetLocale, sourceLocale, fieldRole });
+    const isListingNarrative = fields.fieldRole === KARIV_LISTING_ROLE;
+    let sectionTexts: string[] = [];
+    if (isListingNarrative) {
+      if ((await getCurrentStore()).id !== KARIV_GLAMOUR_STORE_ID) throw new Error("Unexpected listing store.");
+      const input = validate(z.object({
+        original: z.string(), facts: z.string(), sectionTexts: z.array(z.string()),
+      }), JSON.parse(fields.text));
+      sectionTexts = input.sectionTexts;
+    }
     const seoGuide = SEO_GUIDE[fields.fieldRole] ?? "Rewrite for SEO. Clear, professional, customer-friendly.";
     const requiresGmcDescriptionCheck = GMC_DESCRIPTION_ROLES.has(fields.fieldRole);
 
@@ -119,6 +134,7 @@ export async function aiWriteField(
           model: "deepseek-chat",
           messages,
           temperature: 0.2,
+          ...(isListingNarrative && { response_format: { type: "json_object" } }),
         }),
       });
 
@@ -143,6 +159,14 @@ export async function aiWriteField(
     }
 
     let policyValidation: GmcDescriptionValidation | null = null;
+    if (isListingNarrative) {
+      try {
+        readKarivListingResult(result, sectionTexts);
+      } catch {
+        result = await callDeepSeek({ previousText: result, instruction: `Return the requested JSON object with plain-text paragraphs and sectionTranslations (null, or exactly ${sectionTexts.length} translated strings in order). Keep the numbers in each section text. Open with watch-specific details, omit boilerplate attribution, and preserve the original voice and supplied facts.` });
+        readKarivListingResult(result, sectionTexts);
+      }
+    }
     if (LONG_PRODUCT_DESCRIPTION_ROLES.has(fields.fieldRole)) {
       const revisionReasons = productDescriptionRevisionReasons(result);
       // One editorial pass checks inferred benefits as well as structure. If

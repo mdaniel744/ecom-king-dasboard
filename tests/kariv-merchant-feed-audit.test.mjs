@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const run = promisify(execFile);
 const script = fileURLToPath(new URL("../scripts/audit-merchant-feed-languages.mjs", import.meta.url));
-const link = "https://24kariv.com/de/product/meine-uhr";
+const link = "https://24kariv.com/product/meine-uhr";
 const item = '<item><m:id>watch&amp;band</m:id><m:title>A &amp; B</m:title>' +
   '<m:description><![CDATA[Armbanduhr mit <item><m:id>watch&band</m:id></item>]]></m:description>' +
   '<m:price>100.00 EUR</m:price><m:availability>in_stock</m:availability>' +
@@ -33,11 +33,20 @@ test("public verifier parses real XML and fails invalid offers and additional co
   const args = [script, "--verify", "--base=http://127.0.0.1:" + server.address().port];
   const { stdout } = await run(process.execPath, args);
   assert.equal(JSON.parse(stdout.split("\n")[0]).uniqueIds, 1);
+  const markedTitle = "<m:structured_title><m:digital_source_type>trained_algorithmic_media</m:digital_source_type>" +
+    "<m:content>A &amp; B</m:content></m:structured_title>";
+  const structuredItem = item.replace("<m:title>A &amp; B</m:title>", markedTitle)
+    .replace("<m:description>", "<m:structured_description><m:content>")
+    .replace("</m:description>", "</m:content><m:digital_source_type>trained_algorithmic_media</m:digital_source_type></m:structured_description>");
+  xml = feed(structuredItem);
+  await run(process.execPath, args);
 
   for (const [badXml, diagnostic] of [
     [feed(item + item), /duplicate g:id/],
+    [feed(structuredItem.replace(markedTitle, markedTitle + "<m:title>A</m:title>")), /duplicate title/],
+    [feed(structuredItem.replace("trained_algorithmic_media", "wrong")), /invalid title digital source/],
     [feed(item.replace("<m:id>watch&amp;band</m:id>", "<id>wrong namespace</id>")), /missing or duplicate g:id/],
-    [feed(item.replaceAll("/de/product/", "/en/product/")), /invalid German product/],
+    [feed(item.replaceAll("/product/", "/de/product/")), /invalid German product/],
     [feed(""), /feed is empty/],
     [feed(item).replace("</channel>", ""), /close tag/],
   ]) {

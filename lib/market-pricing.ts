@@ -294,9 +294,10 @@ export async function createMarketPriceConverter(
   sourceCurrencies: string[] = []
 ): Promise<MarketPriceConverter> {
   const normalizedMarket = market.trim().toUpperCase();
-  const target =
-    store.market_currencies?.[normalizedMarket]?.toUpperCase() ||
-    defaultCurrencyForMarket(normalizedMarket);
+  const kariv = store.id === KARIV_GLAMOUR_STORE_ID && normalizedMarket === "DE";
+  const target = kariv
+    ? "EUR"
+    : store.market_currencies?.[normalizedMarket]?.toUpperCase() || defaultCurrencyForMarket(normalizedMarket);
   const vatRate = store.vat_rates?.[normalizedMarket] ?? 0;
   const needsConversion = sourceCurrencies.some(
     (currency) => currency.trim().toUpperCase() !== target
@@ -320,7 +321,7 @@ export async function createMarketPriceConverter(
       }
 
       const source = sourceCurrency.trim().toUpperCase();
-      let convertedNet = price;
+      let converted = price;
       let exchangeRate = 1;
       let rateDate: string | null = null;
       let rateSource: "ECB" | "CNB" | null = null;
@@ -334,13 +335,15 @@ export async function createMarketPriceConverter(
         const sourceReference = referenceRate(snapshot, source);
         const targetReference = referenceRate(snapshot, target);
         exchangeRate = targetReference.rate / sourceReference.rate;
-        convertedNet = price * exchangeRate;
+        converted = price * exchangeRate;
         rateDate = [sourceReference.date, targetReference.date].sort()[0];
         rateSource = snapshot.source;
       }
 
-      const netAmount = roundForCurrency(convertedNet, target);
-      const gross = convertedNet * (1 + vatRate / 100);
+      // Kariv's watch price is the shopper's total. Other catalogues store net prices.
+      const factor = 1 + vatRate / 100;
+      const netAmount = roundForCurrency(kariv ? converted / factor : converted, target);
+      const gross = kariv ? converted : converted * factor;
       return {
         amount: roundForCurrency(gross, target),
         netAmount,

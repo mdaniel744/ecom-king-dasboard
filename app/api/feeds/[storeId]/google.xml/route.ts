@@ -7,6 +7,10 @@ import { loadMerchantTranslationRows, MerchantTranslationError } from "@/lib/mer
 import { merchantApparelIssues, merchantApparelXml, readMerchantApparel } from "@/lib/merchant-apparel";
 import { getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
 import { isKarivEligible } from "@/lib/kariv-gmc-policy";
+import { resolveListingDealerId } from "@/lib/kariv-marketplace-dealers";
+import { loadKarivInventory, loadKarivRows } from "@/lib/kariv-public-inventory";
+import { selectKarivOffers } from "@/lib/kariv-merchant-offers";
+import type { TranslatedFields } from "@/lib/merchant-translations";
 import { karivGmcQuotaThreshold } from "@/lib/kariv-gmc-guard";
 
 export const dynamic = "force-dynamic";
@@ -30,10 +34,12 @@ function formatPrice(amount: number, currency: string): string {
   return `${amount.toFixed(2)} ${currency}`;
 }
 
-function validImageUrl(value: string): boolean {
-  if (typeof value !== "string" || !URL.canParse(value)) return false;
-  const url = new URL(value);
-  return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
+function merchantTextXml(field: "title" | "description", value: string, generated: boolean | undefined): string {
+  const content = cdata(value);
+  if (generated) {
+    return `<g:structured_${field}><g:digital_source_type>trained_algorithmic_media</g:digital_source_type><g:content>${content}</g:content></g:structured_${field}>`;
+  }
+  return `<g:${field}>${content}</g:${field}>`;
 }
 
 // Older watch imports use free-text values for optional Google attributes.
@@ -42,21 +48,6 @@ function karivApparelXml(attributes: Product["attributes"]) {
   const fields = readMerchantApparel(attributes);
   for (const issue of merchantApparelIssues(fields)) fields[issue.field] = "";
   return merchantApparelXml(fields);
-}
-
-// Advance by immutable ID, even if PostgREST caps a page below our requested size.
-async function loadKarivRows<T extends { id: string }>(
-  fetchPage: (after: string | null) => PromiseLike<{ data: T[] | null; error: unknown }>
-): Promise<T[]> {
-  const rows: T[] = [];
-  let after: string | null = null;
-  for (;;) {
-    const { data, error } = await fetchPage(after);
-    if (error || !data) throw error ?? new Error("Catalog lookup returned no data.");
-    if (!data.length) return rows;
-    rows.push(...data);
-    after = data[data.length - 1].id;
-  }
 }
 
 export async function GET(
@@ -109,13 +100,8 @@ async function generateFeed(request: Request, storeId: string) {
     return new Response("This language or delivery market is not configured for the store.", { status: 400, headers: ERROR_HEADERS });
   }
 
-  const products: Product[] = kariv ? await loadKarivRows((after) => {
-    let query = supabaseAdmin.from("products").select(
-      "id,name,slug,description,short_description,google_title,google_description,google_product_category,price,sale_price,currency,condition,images,brand_id,brand,gtin,mpn,reference_number,category_id,family_id,status,stock_quantity,attributes"
-    ).eq("store_id", storeId).eq("status", "active").gt("stock_quantity", 0);
-    if (after) query = query.gt("id", after);
-    return query.order("id").limit(500);
-  }) as Product[] : [];
+  const inventory = kariv ? await loadKarivInventory(supabaseAdmin, storeId) : null;
+  const products: Product[] = inventory?.products ?? [];
   for (let from = 0; !kariv; from += 500) {
     const { data, error } = await supabaseAdmin
       .from("products")
@@ -167,51 +153,43 @@ async function generateFeed(request: Request, storeId: string) {
     return parentName ? `${parentName} > ${name}` : name;
   }
 
-  const storeUrl = kariv ? "https://24kariv.com/de" : store.domain.startsWith("http")
+  const storeUrl = kariv ? "https://24kariv.com/" : store.domain.startsWith("http")
     ? store.domain
     : `https://${store.domain}`;
 
-  const inStock = kariv ? products.filter(isKarivEligible) : products;
-  let nonEur = 0;
-  const eligibleProducts = kariv ? inStock.flatMap((product) => {
-    // /de displays stored prices directly. The Kariv storefront converts only for /cs.
-    if ((product.currency || "EUR").trim().toUpperCase() !== "EUR") {
-      nonEur++;
-      return [];
+  const brands = inventory?.brands ?? new Map<string, string>();
+  const feedText = new Map<string, TranslatedFields>();
+  let skipped: Record<string, number> = {};
+  let dealerInventoryCount = 0;
+  let translatedProducts: Product[];
+  if (inventory) {
+    const { dealers, translations } = inventory;
+    dealerInventoryCount = products.filter((product) => dealers.has(resolveListingDealerId(product)) && isKarivEligible(product)).length;
+    const selected = selectKarivOffers(products, translations, dealers, brands);
+    skipped = selected.skipped;
+    translatedProducts = Array.from(selected.offers.values(), ({ product, text }) => {
+      feedText.set(product.id, text);
+      return product;
+    });
+  } else {
+    const eligible = products.filter((p) => p.images?.length > 0);
+    const translations = await getTranslationsByLocaleBatch(store as Store, eligible, [locale]);
+    for (const p of eligible) {
+      const fields = translations.get(p.id)?.get(locale);
+      if (fields) feedText.set(p.id, fields);
     }
-    if (!Number.isFinite(product.price) || product.price! <= 0 || !Array.isArray(product.images) ||
-        !["new", "used", "refurbished"].includes(product.condition)) return [];
-    const images = product.images.filter(validImageUrl);
-    return images.length ? [{ ...product, images }] : [];
-  }) : products.filter((p) => p.images?.length > 0);
-
-  // A failed translation query aborts the feed; missing German copy only excludes that listing.
-  const translationsByProduct = await getTranslationsByLocaleBatch(store as Store, eligibleProducts, [locale]);
-  const translatedProducts = eligibleProducts.filter((product) => {
-    const fields = translationsByProduct.get(product.id)?.get(locale);
-    return fields && (!kariv || (fields.name.trim() && fields.description.trim()));
-  });
-  const missingTranslations = eligibleProducts.length - translatedProducts.length;
-  if (missingTranslations && !kariv) {
-    throw new MerchantTranslationError(`Feed paused: ${missingTranslations} product(s) need a ${locale} title or description translation. Complete these translations and retry; source-language content has not been substituted.`);
+    const missing = eligible.length - feedText.size;
+    if (missing) {
+      throw new MerchantTranslationError(`Feed paused: ${missing} product(s) need a ${locale} title or description translation. Complete these translations and retry; source-language content has not been substituted.`);
+    }
+    translatedProducts = eligible;
   }
   const converter = kariv ? null : await createMarketPriceConverter(
-    market,
-    store as Store,
-    translatedProducts.map((p) => p.currency)
+    market, store as Store, translatedProducts.map((p) => p.currency)
   );
-  const brands = new Map<string, string>();
-  if (kariv && translatedProducts.some((product) => product.brand_id)) {
-    const brandRows = await loadKarivRows((after) => {
-      const query = supabaseAdmin.from("brands").select("id,name").eq("store_id", storeId);
-      return (after ? query.gt("id", after) : query).order("id").limit(500);
-    });
-    for (const brand of brandRows) brands.set(brand.id, brand.name);
-  }
 
   const items = translatedProducts.flatMap((p: Product) => {
-      const textByLocale = translationsByProduct.get(p.id)!;
-      const text = textByLocale.get(locale)!;
+      const text = feedText.get(p.id)!;
       const link = buildProductLink(store as Store, p, locale, text.slug);
       const effectiveMpn = resolveProductMpn(p);
       const brand = (p.brand_id && brands.get(p.brand_id)) || p.brand;
@@ -229,8 +207,8 @@ async function generateFeed(request: Request, storeId: string) {
       return `
   <item>
     <g:id>${escapeXml(p.id)}</g:id>
-    <g:title>${cdata(text.name)}</g:title>
-    <g:description>${cdata(text.description)}</g:description>
+    ${merchantTextXml("title", text.name, text.generatedTitle)}
+    ${merchantTextXml("description", text.description, text.generatedDescription)}
     ${!kariv || p.family_id ? `<g:item_group_id>${escapeXml(p.family_id ?? p.id)}</g:item_group_id>` : ""}
     ${kariv ? `<g:link>${escapeXml(link)}</g:link>` : `<link>${escapeXml(link)}</link>`}
     ${productType ? `<g:product_type>${cdata(productType)}</g:product_type>` : ""}
@@ -253,18 +231,18 @@ async function generateFeed(request: Request, storeId: string) {
   if (kariv) {
     const threshold = karivGmcQuotaThreshold();
     const exceeded = items.length > threshold;
-    const unexpectedlyEmpty = inStock.length > 0 && !items.length;
+    const unexpectedlyEmpty = dealerInventoryCount > 0 && !items.length;
     const metrics = {
       event: exceeded ? "kariv_gmc_quota_exceeded" : unexpectedlyEmpty ? "kariv_gmc_xml_empty" : "kariv_gmc_xml_generated",
       scanned: products.length, generated: items.length, emitted: exceeded ? 0 : items.length,
-      skipped: products.length - items.length, missingTranslations, nonEur, threshold,
+      skipped: products.length - items.length, exclusions: skipped, threshold,
     };
-    if (exceeded || unexpectedlyEmpty) {
+    if (exceeded) {
       console.error(JSON.stringify(metrics));
-      if (unexpectedlyEmpty) throw new Error("No in-stock Kariv listings meet the German feed requirements.");
       throw new Error("German XML feed exceeds GMC_QUOTA_THRESHOLD.");
     }
-    console.info(JSON.stringify(metrics));
+    if (unexpectedlyEmpty) console.warn(JSON.stringify(metrics));
+    else console.info(JSON.stringify(metrics));
   }
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>

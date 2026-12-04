@@ -3,6 +3,8 @@ export type TranslatedFields = {
   description: string;
   short_description: string | null;
   slug: string;
+  generatedTitle?: boolean;
+  generatedDescription?: boolean;
 };
 
 export type MerchantTranslationRow = {
@@ -10,6 +12,7 @@ export type MerchantTranslationRow = {
   locale: string;
   field_name: string;
   value: string;
+  translator?: string | null;
 };
 
 export const MERCHANT_TRANSLATION_FIELDS = [
@@ -74,6 +77,20 @@ type MerchantProductText = TranslatedFields & {
   google_title: string | null;
   google_description: string | null;
 };
+
+/** A translated Merchant override can describe the XML's source only while its
+ * selected text matches. Seller edits and ordinary product fallbacks retain
+ * their own authorship. Both arguments have already been converted to feed text. */
+export function generatedMerchantFields(
+  product: Pick<MerchantProductText, "google_title" | "google_description">,
+  selected: Pick<TranslatedFields, "name" | "description">,
+  generated: ReadonlyMap<string, string> | undefined
+) {
+  return {
+    generatedTitle: Boolean(product.google_title?.trim()) && generated?.get("google_title") === selected.name,
+    generatedDescription: Boolean(product.google_description?.trim()) && generated?.get("google_description") === selected.description,
+  };
+}
 
 /** Values must be plain text. Only the URL slug may fall back across languages. */
 export function selectMerchantTranslation(

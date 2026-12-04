@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { readKarivCandidatesForSlugs, readKarivTransactionalListings } from "@/lib/kariv-transactional-listings";
+import { loadKarivInventory, loadKarivRows } from "@/lib/kariv-public-inventory";
+import { selectKarivPublicListings } from "@/lib/kariv-merchant-offers";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   createMarketPriceConverter,
@@ -8,6 +11,8 @@ import {
 import {
   defaultCurrencyForMarket,
   getStoreMarkets,
+  getMerchantFeedMarkets,
+  isKarivMerchantStore,
   resolveRequestedStorefrontMarket,
 } from "@/lib/merchant-locales";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -70,6 +75,36 @@ function listParam(value: string | null): string[] | undefined {
   );
 }
 
+async function readKarivPrices(storeId: string, options: z.infer<typeof querySchema>) {
+  const ids = options.productIds?.length ? new Set(options.productIds) : null;
+  const slugs = options.slugs?.length ? new Set(options.slugs) : null;
+  let listings;
+  if (ids || slugs) {
+    const requested = ids ? await loadKarivRows((after) => {
+      const query = supabaseAdmin.from("products").select("*").eq("store_id", storeId)
+        .eq("status", "active").in("id", [...ids]);
+      return (after ? query.gt("id", after) : query).order("id").limit(100);
+    }) as Product[] : await readKarivCandidatesForSlugs(supabaseAdmin, storeId, [...slugs!]);
+    listings = await readKarivTransactionalListings(supabaseAdmin, storeId, requested);
+  } else {
+    const inventory = await loadKarivInventory(supabaseAdmin, storeId);
+    listings = selectKarivPublicListings(inventory.products, inventory.translations, inventory.dealers, inventory.brands).listings;
+  }
+  const priced = [];
+  for (const { product, canonical } of listings.values()) {
+    if (typeof product.price !== "number" || !Number.isFinite(product.price) || product.price <= 0) continue;
+    const slug = decodeURIComponent(new URL(canonical).pathname.slice("/product/".length));
+    if (ids ? !ids.has(product.id) : slugs && !slugs.has(slug) && !slugs.has(product.slug)) continue;
+    priced.push({ ...product, slug, currency: product.currency?.trim().toUpperCase() || "EUR",
+      sale_price: product.sale_price != null && product.sale_price > 0 && product.sale_price < product.price ? product.sale_price : null });
+  }
+  priced.sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "") || a.id.localeCompare(b.id));
+  const start = (options.page - 1) * options.limit;
+  const filtered = !!(ids || slugs);
+  return { total: priced.length, hasMore: !filtered && start + options.limit < priced.length,
+    products: filtered ? priced : priced.slice(start, start + options.limit) };
+}
+
 export function OPTIONS() {
   return new Response(null, { status: 204, headers: corsHeaders });
 }
@@ -119,8 +154,9 @@ export async function GET(
   }
 
   const store = storeData as PricingStore;
-  const configuredMarkets = getStoreMarkets(store);
-  const acceptedCurrencies = Array.from(
+  const kariv = isKarivMerchantStore(store);
+  const configuredMarkets = kariv ? getMerchantFeedMarkets(store) : getStoreMarkets(store);
+  const acceptedCurrencies = kariv ? ["EUR"] : Array.from(
     new Set(
       configuredMarkets.map(
         (configuredMarket) =>
@@ -135,11 +171,12 @@ export async function GET(
     store.google_content_language.toLowerCase(),
     ...(store.enabled_locales ?? []).map((locale) => locale.toLowerCase()),
   ]);
-  const requestedLocale = parsed.data.locale;
+  const requestedLocale = parsed.data.locale ?? (kariv ? "de" : undefined);
   const baseLocale = requestedLocale?.split("-")[0];
 
   if (
     requestedLocale &&
+    !kariv &&
     !availableLocales.has(requestedLocale) &&
     (!baseLocale || !availableLocales.has(baseLocale))
   ) {
@@ -165,45 +202,50 @@ export async function GET(
     return json(
       {
         error:
-          `The storefront locale/market selection is not enabled for this store. ` +
-          "For Kariv, Czech uses CZ/CZK while English and German use DE/EUR.",
+          "The storefront locale/market selection is not enabled for this store.",
       },
       { status: 422 }
     );
   }
 
-  let productQuery = supabaseAdmin
-    .from("products")
-    .select("id, slug, price, sale_price, currency, updated_at")
-    .eq("store_id", store.id)
-    .eq("status", "active")
-    .not("price", "is", null);
-
   const filteredByIdentity = Boolean(parsed.data.productIds?.length || parsed.data.slugs?.length);
-  if (parsed.data.productIds?.length) {
-    productQuery = productQuery.in("id", parsed.data.productIds);
-  } else if (parsed.data.slugs?.length) {
-    productQuery = productQuery.in("slug", parsed.data.slugs);
-  } else {
-    const from = (parsed.data.page - 1) * parsed.data.limit;
-    productQuery = productQuery
-      .order("created_at", { ascending: false })
-      .range(from, from + parsed.data.limit);
-  }
-
-  const { data: productData, error: productError } = await productQuery;
-  if (productError) {
-    console.error("Storefront pricing product query failed:", productError);
-    return json({ error: "Product prices could not be loaded" }, { status: 500 });
-  }
-
-  const fetchedProducts = (productData ?? []) as PriceProduct[];
-  const hasMore = !filteredByIdentity && fetchedProducts.length > parsed.data.limit;
-  const products = hasMore
-    ? fetchedProducts.slice(0, parsed.data.limit)
-    : fetchedProducts;
-
+  let total: number | undefined;
+  let hasMore = false;
+  let products: PriceProduct[];
   try {
+    if (kariv) {
+      ({ products, hasMore, total } = await readKarivPrices(store.id, parsed.data));
+    } else {
+      let query = supabaseAdmin
+        .from("products")
+        .select("id, slug, price, sale_price, currency, updated_at")
+        .eq("store_id", store.id)
+        .eq("status", "active")
+        .not("price", "is", null);
+
+      if (parsed.data.productIds?.length) {
+        query = query.in("id", parsed.data.productIds);
+      } else if (parsed.data.slugs?.length) {
+        query = query.in("slug", parsed.data.slugs);
+      } else {
+        const from = (parsed.data.page - 1) * parsed.data.limit;
+        query = query
+          .order("created_at", { ascending: false })
+          .range(from, from + parsed.data.limit);
+      }
+
+      const { data: productData, error: productError } = await query;
+      if (productError) {
+        console.error("Storefront pricing product query failed:", productError);
+        return json({ error: "Product prices could not be loaded" }, { status: 500 });
+      }
+
+      const fetchedProducts = (productData ?? []) as PriceProduct[];
+      hasMore = !filteredByIdentity && fetchedProducts.length > parsed.data.limit;
+      products = hasMore
+        ? fetchedProducts.slice(0, parsed.data.limit)
+        : fetchedProducts;
+    }
     const converter = await createMarketPriceConverter(
       market,
       store,
@@ -256,12 +298,13 @@ export async function GET(
           page: parsed.data.page,
           limit: parsed.data.limit,
           hasMore,
+          ...(kariv && { total }),
         },
         products: convertedProducts,
       },
       {
         headers: {
-          "Cache-Control": "public, max-age=300, stale-while-revalidate=3600",
+          "Cache-Control": kariv ? "no-store" : "public, max-age=300, stale-while-revalidate=3600",
         },
       }
     );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select";
 import { CONTENT_LANGUAGE_OPTIONS } from "@/lib/merchant-locales";
 import { aiWriteField } from "@/lib/ai-write";
+import { KARIV_LISTING_ROLE } from "@/lib/kariv-listing-copy";
 
 type Props = {
   /** Returns the current text value from the paired field */
@@ -49,6 +50,8 @@ export function AIWriteButton({
   const [internalLocale, setInternalLocale] = useState(defaultLocale);
   const locale = targetLocale ?? internalLocale;
   const [isPending, startTransition] = useTransition();
+  const current = useRef({ getValue, locale, onResult });
+  useEffect(() => { current.current = { getValue, locale, onResult }; }, [getValue, locale, onResult]);
 
   function handleClick() {
     const text = getValue().trim();
@@ -61,9 +64,19 @@ export function AIWriteButton({
       const result = await aiWriteField(text, locale, sourceLocale, fieldRole);
 
       if (result.success) {
-        onResult(result.data.text);
+        if (fieldRole === KARIV_LISTING_ROLE && (current.current.locale !== locale || current.current.getValue().trim() !== text)) {
+          toast.error("The listing or writing language changed during generation. Run AI Write again to use your latest edits.");
+          return;
+        }
+        try {
+          (fieldRole === KARIV_LISTING_ROLE ? current.current.onResult : onResult)(result.data.text);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "The generated text could not be applied.");
+          return;
+        }
         const label = CONTENT_LANGUAGE_OPTIONS.find((o) => o.value === locale)?.label ?? locale;
-        toast.success(`AI wrote your ${fieldRole.replace(/_/g, " ")} in ${label}`);
+        const fieldLabel = fieldRole === KARIV_LISTING_ROLE ? "description" : fieldRole.replace(/_/g, " ");
+        toast.success(`AI wrote your ${fieldLabel} in ${label}`);
       } else {
         toast.error(result.error ?? "AI Write failed — try again.");
       }

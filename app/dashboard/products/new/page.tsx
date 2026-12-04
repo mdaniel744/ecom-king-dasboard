@@ -23,6 +23,7 @@ export default async function NewProductPage() {
 
   return (
     <ProductForm
+      storeId={store.id}
       action={createProduct}
       categories={(categories ?? []) as Category[]}
       brands={(brands ?? []) as Brand[]}

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
+import * as karivLinks from "../lib/kariv-product-url.ts";
 import * as locales from "../lib/merchant-locales.ts";
 import * as translations from "../lib/merchant-translations.ts";
 import { stripHtml } from "../lib/html.ts";
@@ -40,6 +41,7 @@ function fixture(fields = german) {
   };
   const dependencies = {
     "server-only": {},
+    "@/lib/kariv-product-url": karivLinks,
     "@/lib/merchant-api-client": {
       GoogleMerchantConfigError: class extends Error {},
       getMerchantAuthClient: () => {

@@ -185,6 +185,7 @@ export default async function ProductFamilyDetailPage({
       {selectedProduct && (
         <section id="variant-editor" className="mt-6 scroll-mt-6 rounded-xl border border-primary/30 bg-card p-4 shadow-sm sm:p-6">
           <ProductForm
+            storeId={store.id}
             action={updateProduct.bind(null, selectedProduct.id)}
             product={selectedProduct}
             categories={categoryList}

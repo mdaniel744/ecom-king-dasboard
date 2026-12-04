@@ -19,11 +19,11 @@ https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/googl
 
 | Field | Kariv rule |
 | --- | --- |
-| Identity | Each eligible listing contributes one `g:id`, its existing Supabase product UUID. Edits preserve that ID. First-party and dealer listings use the same rule. |
-| Publication | The listing must be active with positive stock and available for sale. Drafts, sold, reserved, archived and deleted listings are excluded. |
-| Product data | The file requires usable German listing text, a positive price, a supported condition and an HTTP(S) product image. German landing pages point to `https://24kariv.com/de/product/…`. |
+| Identity | Each eligible watch contributes one offer. Its `g:id` is the original Supabase product UUID and survives title, SKU, slug and stock edits. |
+| Publication | Only active watches belonging to a currently approved independent dealer on Kariv can appear. The latest dealer application controls approval. Unassigned watches, marketplace-owned watches and conflicting seller assignments are excluded. Offers also require positive stock and availability for sale. |
+| Product data | The German landing page must have a meaningful title and description, an identified brand, a model or reference, a condition and a usable product photograph. A listing whose public URL collides with another eligible listing is excluded. Both Merchant links point directly to `https://24kariv.com/product/{slug}`. |
 | Prices | The file uses the stored EUR amounts shown on the German product page. Watches priced in another currency are excluded. A qualifying sale price must be positive and lower than the regular price. |
-| Missing translations | An individual watch missing German content is skipped while the other translated watches remain available. If all otherwise eligible watches lack the required German content, the fetch returns HTTP 503 so Google can retry. |
+| Missing translations | The feed uses recorded German listing copy, an explicitly German source listing, or a revision-matched reviewed German edition. A title or Merchant-specific override alone cannot qualify a product. |
 
 Inventory changes appear in the file on its next request. Google reflects removals after its next successful fetch and processing. The dashboard’s Kariv product and bulk actions no longer push products to Google. Changing sources may leave old offers visible until their original source is retired and Google processes the change.
 
@@ -35,7 +35,9 @@ From the dashboard checkout, run the public feed check with dependencies install
 node scripts/audit-merchant-feed-languages.mjs --verify
 ```
 
-The `kariv_gmc_xml_generated` log event reports the number of rows scanned after the active/stock database filter, offers generated, offers emitted, skips and exclusions for missing translations or a different currency. The optional `GMC_QUOTA_THRESHOLD` environment variable defaults to 10,000 offers. A feed above that threshold logs `kariv_gmc_quota_exceeded` and returns HTTP 503. A failed inventory or translation read also yields a failed fetch so that an incomplete file cannot replace the catalog. If stock exists but every available listing fails a feed requirement, the endpoint records `kariv_gmc_xml_empty` and returns HTTP 503. When the store has genuinely sold out, it returns valid XML with zero items.
+With the dashboard’s Supabase credentials, add `--inventory` to compare the actual offer UUIDs, German copy, links, prices and AI attribution against the current eligible inventory. This check can verify an intentionally empty feed.
+
+The `kariv_gmc_xml_generated` log reports the active rows scanned, offers generated and emitted, and skipped listings grouped by reason. Counts include active watches with zero stock so that canonical URL collisions are detected across the public catalog. The optional `GMC_QUOTA_THRESHOLD` defaults to 10,000 offers. A feed above capacity logs `kariv_gmc_quota_exceeded` and returns HTTP 503. A failed catalog, translation or approval lookup also returns HTTP 503. A complete snapshot with zero qualifying watches returns valid empty XML so Google can withdraw prior offers on its next successful fetch. If approved in-stock inventory exists in that snapshot, `kariv_gmc_xml_empty` records a warning.
 
 This application threshold is independent of the capacity Google assigns to the Merchant Center account. Check capacity and other sources in Merchant Center if Google still rejects the successfully fetched offers. [Google’s product limit guidance](https://support.google.com/merchants/answer/9727343)
 

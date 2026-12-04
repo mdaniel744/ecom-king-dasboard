@@ -42,10 +42,13 @@ import { FamilyDialog } from "@/app/dashboard/product-families/family-dialog";
 import { suggestGoogleCategory } from "./suggest-category-action";
 import { generateMpn } from "./generate-mpn-action";
 import { productDescriptionTextToHtml } from "@/lib/product-description-format";
+import { applyKarivListingResult, KARIV_LISTING_ROLE, prepareKarivListing } from "@/lib/kariv-listing-copy";
+import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
 import { ProductMediaManager } from "./product-media-manager";
 import { AttributePresetPicker } from "./attribute-preset-picker";
 import { previewMarketPrices, type MarketPricePreview } from "./actions";
 import { stripHtml } from "@/lib/html";
+import { sanitizeHtml } from "@/lib/sanitize-html";
 import { slugify } from "@/lib/slug";
 import { cn } from "@/lib/utils";
 import { detectEnglishOrGerman } from "@/lib/product-content-language";
@@ -54,6 +57,7 @@ import { MerchantApparelFields } from "./merchant-apparel-fields";
 
 type Props = {
   action: (formData: FormData) => Promise<ActionResult>;
+  storeId: string;
   product?: Product;
   categories: Category[];
   brands?: Brand[];
@@ -73,6 +77,7 @@ type Props = {
 
 export function ProductForm({
   action,
+  storeId,
   product,
   categories,
   brands = [],
@@ -90,6 +95,7 @@ export function ProductForm({
   heading,
 }: Props) {
   const router = useRouter();
+  const kariv = storeId === KARIV_GLAMOUR_STORE_ID;
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -200,6 +206,7 @@ export function ProductForm({
   );
 
   function productDescriptionAiSource(preferredDescription?: string): string {
+    const listingNarrative = kariv && preferredDescription === undefined;
     const categoryName = categories.find((item) => item.id === selectedCategoryId)?.name;
     const selectedBrand = brands.find((item) => item.id === selectedBrandId)?.name || brand;
     const collectionName = collections.find((item) => item.id === selectedCollectionId)?.name;
@@ -224,9 +231,13 @@ export function ProductForm({
       categoryName?.trim() ? `Category: ${categoryName.trim()}` : "",
       `Condition: ${condition}`,
       ...suppliedAttributes,
-      currentDescription ? `Existing factual description: ${currentDescription}` : "",
+      currentDescription && !listingNarrative ? `Existing factual description: ${currentDescription}` : "",
     ].filter(Boolean);
 
+    if (listingNarrative) {
+      const { original, sectionTexts } = prepareKarivListing(document, sanitizeHtml(description));
+      return JSON.stringify({ original, sectionTexts, facts: facts.join("\n") });
+    }
     return facts.join("\n").slice(0, 5000);
   }
 
@@ -538,13 +549,19 @@ export function ProductForm({
                     <Label htmlFor="description">Description <span className="text-xs font-normal text-muted-foreground">(recommended for Google)</span></Label>
                     <FieldInfo
                       title="Product Description"
-                      description="AI Write develops two paragraphs about the product's purpose, design, and practical use, followed by a short technical summary. Add accurate attributes to give the writer more useful detail."
+                      description={kariv
+                        ? "AI Write revises the opening in the voice of your current description and keeps the existing quick-review sections."
+                        : "AI Write develops two paragraphs about the product's purpose, design, and practical use, followed by a short technical summary. Add accurate attributes to give the writer more useful detail."}
                     />
                   </div>
                   <AIWriteButton
                     getValue={() => productDescriptionAiSource()}
-                    onResult={(text) => setDescription(productDescriptionTextToHtml(text))}
-                    fieldRole="description"
+                    onResult={(text) => {
+                      const updated = kariv ? applyKarivListingResult(document, sanitizeHtml(description), text, contentLanguage) : productDescriptionTextToHtml(text);
+                      if (kariv && updated.length > 10000) throw new Error("The revised description exceeds the 10,000 character limit.");
+                      setDescription(updated);
+                    }}
+                    fieldRole={kariv ? KARIV_LISTING_ROLE : "description"}
                     targetLocale={contentLanguage}
                     sourceLocale="auto"
                     showLocaleSelector={false}

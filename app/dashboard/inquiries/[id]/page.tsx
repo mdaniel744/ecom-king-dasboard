@@ -13,6 +13,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { getCurrentStore } from "@/lib/get-current-store";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { readKarivTransactionalListings } from "@/lib/kariv-transactional-listings";
+import { isKarivMerchantStore } from "@/lib/merchant-locales";
 import { validateId } from "@/lib/validation";
 import {
   asRecord,
@@ -57,15 +59,19 @@ export default async function InquiryDetailPage({ params }: PageProps<"/dashboar
   if (!data) notFound();
   const inquiry = data as Inquiry;
 
+  const kariv = isKarivMerchantStore(store);
   let product: InquiryProduct | null = null;
+  let currentKarivUrl: string | null = null;
   if (inquiry.product_id) {
-    const { data: productData } = await supabaseAdmin
-      .from("products")
-      .select("id, name, slug, price, currency, sku, images, attributes")
-      .eq("id", inquiry.product_id)
-      .eq("store_id", store.id)
-      .single();
+    const table = supabaseAdmin.from("products");
+    const query = kariv ? table.select("*")
+      : table.select("id, name, slug, price, currency, sku, images, attributes");
+    const { data: productData } = await query.eq("id", inquiry.product_id).eq("store_id", store.id).maybeSingle();
     product = productData as InquiryProduct | null;
+    if (kariv && productData) {
+      const publicListings = await readKarivTransactionalListings(supabaseAdmin, store.id, [productData as Product]);
+      currentKarivUrl = publicListings.get(productData.id)?.canonical ?? null;
+    }
   }
 
   const details = asRecord(inquiry.details);
@@ -107,7 +113,7 @@ export default async function InquiryDetailPage({ params }: PageProps<"/dashboar
       ? store.domain
       : `https://${store.domain}`
     : null;
-  const productUrl =
+  const productUrl = kariv ? currentKarivUrl :
     inquiry.product_url ??
     readableValue(productSnapshot.url ?? productDetails.url ?? details.product_url) ??
     (configuredDomain && product

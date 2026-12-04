@@ -11,18 +11,13 @@ const kariv = {
   locale_markets: { en: "DE", de: "DE", cs: "CZ" },
 };
 
-test("Kariv language alone selects the allowed currency market", () => {
-  assert.equal(resolveRequestedStorefrontMarket(kariv, "cs"), "CZ");
-  assert.equal(resolveRequestedStorefrontMarket(kariv, "cs-CZ"), "CZ");
-  assert.equal(resolveRequestedStorefrontMarket(kariv, "en"), "DE");
-  assert.equal(resolveRequestedStorefrontMarket(kariv, "de"), "DE");
-});
-
-test("Kariv rejects market overrides that disagree with the selected language", () => {
-  assert.equal(resolveRequestedStorefrontMarket(kariv, "en", "CZ"), null);
-  assert.equal(resolveRequestedStorefrontMarket(kariv, "cs", "DE"), null);
-  assert.equal(resolveRequestedStorefrontMarket(kariv, "cs", "CZ"), "CZ");
-  assert.equal(resolveRequestedStorefrontMarket(kariv, "fr"), null);
+test("new Kariv prices and orders use the German market, including when no locale is specified", () => {
+  for (const locale of [undefined, "de", "de-DE"]) {
+    assert.equal(resolveRequestedStorefrontMarket(kariv, locale), "DE");
+    assert.equal(resolveRequestedStorefrontMarket(kariv, locale, "CZ"), null);
+  }
+  for (const locale of ["en", "cs", "fr"]) assert.equal(resolveRequestedStorefrontMarket(kariv, locale), null);
+  assert.equal(resolveRequestedStorefrontMarket({ ...kariv, google_feed_labels: ["CZ"] }), null);
 });
 
 test("other tenants keep the generic explicit-market behavior", () => {

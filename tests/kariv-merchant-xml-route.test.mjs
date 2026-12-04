@@ -14,6 +14,12 @@ import * as policy from "../lib/kariv-gmc-policy.ts";
 import * as guard from "../lib/kariv-gmc-guard.ts";
 import { KARIV_GLAMOUR_STORE_ID } from "../lib/tenant-ids.js";
 
+import * as dealers from "../lib/kariv-marketplace-dealers.js";
+import * as offers from "../lib/kariv-merchant-offers.ts";
+import * as inventory from "../lib/kariv-public-inventory.ts";
+import * as transactions from "../lib/kariv-transactional-listings.ts";
+import * as links from "../lib/kariv-product-url.ts";
+
 const require = createRequire(import.meta.url);
 const otherId = "00000000-0000-4000-8000-000000000209";
 
@@ -34,19 +40,24 @@ function loadModule(path, imports) {
 async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], domain = "watches.example", options = {}) {
   const db = loadModule("../lib/local-demo.ts", { "server-only": {} }).createLocalDemoClient();
   await db.from("stores").insert({
-    id, domain, name: "Watches", google_content_language: "en",
+    id, domain, owner_user_id: "kariv-owner", name: "Watches", google_content_language: "en",
     enabled_locales: ["de", "cs"], google_push_locales: ["en", "cs"], google_feed_label: markets[0],
     google_feed_labels: markets, product_url_path: "product", product_url_path_overrides: {},
     source_locale_has_prefix: true,
   });
+  await db.from("dealer_applications").insert({
+    id: "dealer-approval", store_id: id, dealer_user_id: "dealer", company_name: "Uhrenhaus Müller",
+    status: "approved", created_at: "2026-05-01T12:00:00Z",
+  });
+  await db.from("brands").insert({ id: "primary-brand", store_id: id, name: "Brand" });
   await db.from("products").insert({
     id: "watch", store_id: id, status: "active", stock_quantity: 1, price: 90, currency: "EUR", condition: "used",
     images: ["https://watches.example/watch.jpg"], name: "English watch", description: "English description.",
-    slug: "watch", brand: "Brand", category_id: "category",
+    slug: "watch", brand: "Brand", brand_id: "primary-brand", reference_number: "DA-100", dealer_user_id: "dealer", category_id: "category",
   });
   await db.from("categories").insert({ id: "category", store_id: id, name: "Watches" });
   for (const [locale, fields, category] of [
-    ["de", { name: "Deutsche Uhr", description: "Deutsche Beschreibung.", slug: "deutsche-uhr" }, "Armbanduhren"],
+    ["de", { name: "Deutsche Uhr", description: "Deutsche Beschreibung der Uhr mit blauem Zifferblatt und originalem Armband.", slug: "deutsche-uhr" }, "Armbanduhren"],
     ["cs", { name: "České hodinky", description: "Český popis.", slug: "ceske-hodinky" }, "Hodinky"],
   ]) {
     for (const [field_name, value] of Object.entries(fields)) {
@@ -57,7 +68,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
   const reads = [];
   const imports = {
     "server-only": {}, "google-auth-library": {}, "@/lib/merchant-rules": {},
-    "@/lib/merchant-api-client": {}, "@/lib/kariv-gmc-policy": policy,
+    "@/lib/merchant-api-client": {}, "@/lib/kariv-product-url": links, "@/lib/kariv-marketplace-dealers": dealers, "@/lib/kariv-merchant-offers": offers, "@/lib/kariv-public-inventory": inventory, "@/lib/kariv-gmc-policy": policy,
     "@/lib/kariv-gmc-guard": { karivGmcQuotaThreshold: () => guard.karivGmcQuotaThreshold(options.threshold) },
     "@/lib/supabase-admin": { supabaseAdmin: { from(table) {
       reads.push(table);
@@ -81,7 +92,22 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
   function request(query = "", storeId = id) {
     return GET(new Request(`https://dashboard.example/api/feeds/${storeId}/google.xml${query}`), { params: Promise.resolve({ storeId }) });
   }
-  return { db, request, reads };
+  async function prices(query = "") {
+    const { GET } = loadModule("../app/api/storefront/prices/[storeId]/route.ts", {
+      ...imports, "@/lib/kariv-transactional-listings": transactions, "next/server": { NextResponse: Response },
+      "@/lib/rate-limit": { checkRateLimit: () => true },
+      "@/lib/market-pricing": {
+        CurrencyConversionError: class extends Error {},
+        createMarketPriceConverter: async () => ({ currency: "EUR", vatRate: 0, convert: (amount) => ({
+          amount, netAmount: amount, currency: "EUR", vatRate: 0, exchangeRate: 1, rateDate: null, rateSource: null,
+        }) }),
+      },
+    });
+    const req = new Request("https://dashboard.example/api/storefront/prices/" + id + query);
+    req.nextUrl = new URL(req.url);
+    return GET(req, { params: Promise.resolve({ storeId: id }) });
+  }
+  return { db, request, reads, prices };
 }
 
 test("bare and explicit German feeds emit one stable German offer with its storefront slug even without a saved domain", async () => {
@@ -97,12 +123,44 @@ test("bare and explicit German feeds emit one stable German offer with its store
     assert.match(xml, /Deutsche Beschreibung/);
     assert.match(xml, /Armbanduhren/);
     assert.match(xml, /<g:price>90\.00 EUR<\/g:price>/);
-    assert.ok(xml.includes("<g:link>https://24kariv.com/de/product/watch</g:link>"));
+    assert.ok(xml.includes("<g:link>https://24kariv.com/product/deutsche-uhr</g:link>"));
     assert.doesNotMatch(xml, /English watch|de\/product\/deutsche-uhr/);
   }
   await db.from("products").update({ sku: "new-sku", slug: "new-slug", sale_price: 70 }).eq("id", "watch");
   const xml = await (await request()).text();
-  assert.ok(xml.includes("<g:id>watch</g:id>") && xml.includes("/de/product/new-slug") && xml.includes("70.00 EUR"));
+  assert.ok(xml.includes("<g:id>watch</g:id>") && xml.includes("/product/deutsche-uhr") && xml.includes("70.00 EUR"));
+});
+
+test("Kariv labels only the emitted German AI Merchant override, independently per field", async () => {
+  for (const [id, source] of [[KARIV_GLAMOUR_STORE_ID, "de"], [KARIV_GLAMOUR_STORE_ID, "en"], [otherId, "de"]]) {
+    const { db, request } = await fixture(id);
+    await db.from("stores").update({ google_content_language: source }).eq("id", id);
+    await db.from("products").update({ source_locale: source, google_title: "Meine Uhr", google_description: "Diese Uhr hat ein blaues Zifferblatt." }).eq("id","watch");
+    const target = (field) => db.from("translations").update({ translator: "ai" }).eq("entity_id","watch")
+      .eq("field_name",field).eq("locale","de");
+    for (const [name, value, author] of [["google_title","Meine Uhr","human"], ["google_description","Diese Uhr hat ein blaues Zifferblatt.","ai"]]) {
+      await db.from("translations").insert({ store_id:id, entity_type:"product", entity_id:"watch", locale:"de", field_name:name, value, translator:author });
+    }
+    const getXml = async () => (await request("?market=DE&locale=de")).text();
+    let xml = await getXml();
+    assert.match(xml, /<g:title><!\[CDATA\[Meine Uhr\]\]><\/g:title>/);
+    if (id === otherId) {
+      assert.doesNotMatch(xml, /g:structured_/);
+      continue;
+    }
+    assert.match(xml, /<g:structured_description><g:digital_source_type>trained_algorithmic_media<\/g:digital_source_type><g:content><!\[CDATA\[Diese Uhr hat ein blaues Zifferblatt\.\]\]><\/g:content><\/g:structured_description>/);
+    assert.doesNotMatch(xml, /<g:description>|<g:structured_title>/);
+    await target("google_title");
+    xml = await getXml();
+    assert.match(xml, /<g:structured_title>/);
+    assert.doesNotMatch(xml, /<g:title>/);
+    if (source === "de") {
+      await db.from("products").update({ google_title:"Geänderte Händlerüberschrift", google_description:null }).eq("id","watch");
+      xml = await getXml();
+      assert.doesNotMatch(xml, /<g:structured_/);
+      assert.match(xml, /Geänderte Händlerüberschrift/);
+    }
+  }
 });
 
 test("other markets, other languages and ambiguous parameters cannot generate Kariv XML", async () => {
@@ -138,7 +196,7 @@ test("only German, active, available, priced and imaged watches survive a capped
     await db.from("products").insert({ ...product, id, ...changes });
     if (id !== "untranslated") await db.from("translations").insert(rows.map((row) => ({
       store_id: row.store_id, locale: row.locale, entity_type: "product", field_name: row.field_name,
-      entity_id: id, value: row.field_name === "name" ? "Uhr mit ]]\u0003> Zeichen" : row.value,
+      entity_id: id, value: row.field_name === "slug" ? id : row.field_name === "name" ? "Uhr mit ]]\u0003> Zeichen" : row.value,
     })));
   }
   const response = await request();
@@ -156,19 +214,127 @@ test("only German, active, available, priced and imaged watches survive a capped
   assert.doesNotMatch(afterSale, /<g:id>watch<\/g:id>/);
 });
 
+test("verified marketplace dealer publication controls the German XML throughout its lifecycle", async () => {
+  const { db, request } = await fixture();
+  const { data: original } = await db.from("products").select().eq("id", "watch").single();
+  for (const [id, seller] of [
+    ["unassigned", {}], ["house", { dealer_id: "kariv-owner" }],
+    ["conflict", { dealer_id: "dealer", dealer_user_id: "another" }],
+    ["foreign", { dealer_id: "other-merchant" }], ["rejected", { dealer_id: "revoked" }],
+    ["approved-legacy", { dealer_id: "dealer" }],
+  ]) {
+    await db.from("products").insert({
+      ...original, id, slug: id, dealer_user_id: null, source_language: "de",
+      name: "Deutsche Uhr", description: "Diese Uhr hat ein blaues Zifferblatt und ein originales Armband.", ...seller,
+    });
+  }
+  for (const [id, dealer_user_id, status, store_id, created_at] of [
+    ["foreign-app", "other-merchant", "approved", otherId, "2026-01-01"],
+    ["owner-app", "kariv-owner", "approved", KARIV_GLAMOUR_STORE_ID, "2026-01-01"],
+    ["old-app", "revoked", "approved", KARIV_GLAMOUR_STORE_ID, "2026-01-01T12:00:00.000001Z"],
+    ["new-app", "revoked", "rejected", KARIV_GLAMOUR_STORE_ID, "2026-01-01T12:00:00.000002Z"],
+  ]) {
+    await db.from("dealer_applications").insert({ id, store_id, dealer_user_id, status, created_at, company_name: "Uhrenhaus" });
+  }
+  const ids = async () => {
+    const response = await request();
+    assert.equal(response.status, 200);
+    return [...(await response.text()).matchAll(/<g:id>([^<]+)<\/g:id>/g)].map(m => m[1]).sort();
+  };
+  assert.deepEqual(await ids(), ["approved-legacy", "watch"]);
+  await db.from("products").update({ status: "draft" }).eq("id", "approved-legacy");
+  assert.deepEqual(await ids(), ["watch"]);
+  await db.from("products").update({ status: "active" }).eq("id", "approved-legacy");
+  assert.deepEqual(await ids(), ["approved-legacy", "watch"]);
+  await db.from("dealer_applications").update({ status: "rejected" }).eq("id", "dealer-approval");
+  assert.deepEqual(await ids(), []);
+});
+
+test("the configured store language and Merchant overrides cannot publish an incomplete landing page", async () => {
+  const { db, request } = await fixture();
+  await db.from("stores").update({ google_content_language: "de" }).eq("id", KARIV_GLAMOUR_STORE_ID);
+  const { data: original } = await db.from("products").select().eq("id", "watch").single();
+  for (const [id, change] of [
+    ["wrong-source", { source_locale: null }], ["conflicting-source", { source_locale: "de", language: "en" }],
+    ["missing-text", { description: "<p><br></p>" }], ["repeated-title", { description: "Uhr Blau" }],
+    ["english-body", { description: "This watch has a blue dial and original stainless steel bracelet." }],
+    ["no-id-facts", { reference_number: null, attributes: {} }], ["placeholder", { images: ["https://images.example/no-image.jpg"] }],
+    ["no-brand", { brand_id: null }], ["good", {}],
+  ]) await db.from("products").insert({ ...original, id, slug: id, source_locale: "de", name: "Uhr Blau",
+    description: "Die Uhr hat ein blaues Zifferblatt und ein originales Armband.",
+    google_title: "Uhr mit Box", google_description: "Diese Uhr wird mit der ursprünglichen Box angeboten.", ...change });
+  const response = await request();
+  const xml = await response.text();
+  assert.equal(response.status, 200);
+  assert.deepEqual([...xml.matchAll(/<g:id>([^<]+)<\/g:id>/g)].map(m => m[1]).sort(), ["good", "watch"]);
+  // Editing the UI alias wins by its saved timestamp, also for a German source store.
+  await db.from("translations").insert({ store_id: KARIV_GLAMOUR_STORE_ID, entity_type:"product", entity_id:"watch",
+    locale:"de", field_name:"productTitle", value:"Manuell gepflegte Uhr", updated_at:"2040-01-01T00:00:00Z" });
+  assert.match(await (await request()).text(), /Manuell gepflegte Uhr/);
+  await db.from("products").update({ google_title: "This watch is in excellent condition", google_description: "This watch has a blue dial." }).eq("id", "good");
+  const fallback = await (await request()).text();
+  assert.match(fallback, /Uhr Blau/);
+  assert.doesNotMatch(fallback, /This watch/);
+});
+
+test("an ambiguous canonical is excluded even when the competing watch is out of stock", async () => {
+  const { db, request } = await fixture();
+  const { data: original } = await db.from("products").select().eq("id", "watch").single();
+  const german = { ...original, name: "Deutsche Uhr", source_language: "de", description: "Die Uhr hat ein blaues Zifferblatt und ein Stahlarmband." };
+  await db.from("products").insert({ ...german, id: "collision", stock_quantity: 0, slug: "deutsche-uhr" });
+  await db.from("products").insert({ ...german, id: "available", slug: "andere-uhr" });
+  const xml = await (await request()).text();
+  assert.doesNotMatch(xml, /<g:id>(?:watch|collision)<\/g:id>/);
+  assert.match(xml, /<g:id>available<\/g:id>/);
+  await db.from("products").update({ status: "draft" }).eq("id", "collision");
+  assert.match(await (await request()).text(), /<g:id>watch<\/g:id>/);
+});
+
+test("public prices paginate the unique German inventory and remove withdrawn watches immediately", async () => {
+  const { db, prices } = await fixture();
+  const { data: original } = await db.from("products").select().eq("id", "watch").single();
+  const second = "00000000-0000-4000-8000-000000000701";
+  const hidden = "00000000-0000-4000-8000-000000000702";
+  const foreign = "00000000-0000-4000-8000-000000000703";
+  for (const [id, changes] of [[second, {}], [hidden, { dealer_user_id: null }], [foreign, { store_id: otherId }]]) {
+    await db.from("products").insert({ ...original, id, slug: id, name: "Deutsche Uhr", source_locale: "de",
+      description: "Diese Uhr hat ein schwarzes Zifferblatt und ein originales Armband.", stock_quantity: 0,
+      created_at: "2040-01-01T12:00:00Z", ...changes });
+  }
+  const pageOne = await prices("?limit=1");
+  assert.equal(pageOne.status, 200);
+  assert.equal(pageOne.headers.get("Cache-Control"), "no-store");
+  const first = await pageOne.json();
+  assert.deepEqual(first.products.map(p => p.id), [second]);
+  assert.deepEqual(first.pagination, { page: 1, limit: 1, hasMore: true, total: 2 });
+  const last = await (await prices("?limit=1&page=2")).json();
+  assert.deepEqual(last.products.map(p => p.slug), ["deutsche-uhr"]);
+  assert.equal(last.pagination.hasMore, false);
+  const known = await (await prices("?productIds=" + second)).json();
+  assert.deepEqual(known.products.map(p => p.id), [second]);
+  const unknown = await (await prices("?productIds=" + hidden + "," + foreign)).json();
+  assert.deepEqual(unknown.products, []);
+  assert.equal(unknown.pagination.total, 0);
+  assert.deepEqual((await (await prices("?slugs=deutsche-uhr")).json()).products.map(p => p.id), ["watch"]);
+  await db.from("products").update({ status: "draft" }).eq("id", second);
+  assert.equal((await (await prices()).json()).pagination.total, 1);
+  await db.from("dealer_applications").update({ status: "rejected" }).eq("id", "dealer-approval");
+  assert.equal((await (await prices()).json()).pagination.total, 0);
+});
+
 test("the XML quota is inclusive, and an excess fails the whole fetch", async () => {
   const { db, request } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, { threshold: "1" });
   await db.from("stores").update({ google_content_language: "de" }).eq("id", KARIV_GLAMOUR_STORE_ID);
   const { data: product } = await db.from("products").select().eq("id", "watch").single();
   assert.equal((await request()).status, 200);
-  await db.from("products").insert({ ...product, id: "second" });
+  await db.from("products").insert({ ...product, id: "second", source_locale: "de", slug: "second", name: "Zweite Uhr", description: "Diese Uhr hat ein blaues Zifferblatt und ein Stahlarmband." });
   const exceeded = await request();
   assert.equal(exceeded.status, 503);
   assert.doesNotMatch(await exceeded.text(), /<item>/);
 });
 
 test("catalog and translation outages return retryable errors, never a successful partial feed", async () => {
-  for (const table of ["products", "translations", "categories"]) {
+  for (const table of ["products", "translations", "categories", "dealer_applications", "brands"]) {
     const { request } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, { fail: table });
     const response = await request();
     assert.equal(response.status, 503);
@@ -177,10 +343,12 @@ test("catalog and translation outages return retryable errors, never a successfu
   }
 });
 
-test("missing all German copy pauses a nonempty catalog; genuinely empty stock produces an empty feed", async () => {
+test("complete snapshots withdraw all previous offers when German copy or eligible stock disappears", async () => {
   const { db, request } = await fixture();
   await db.from("translations").delete().eq("entity_type", "product");
-  assert.equal((await request()).status, 503);
+  const noCopy = await request();
+  assert.equal(noCopy.status, 200);
+  assert.doesNotMatch(await noCopy.text(), /<item>/);
   await db.from("products").update({ stock_quantity: 0 }).eq("store_id", KARIV_GLAMOUR_STORE_ID);
   const empty = await request();
   assert.equal(empty.status, 200);
