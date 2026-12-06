@@ -1,21 +1,41 @@
 import type { Product } from "./types.ts";
 import { karivProductUrl } from "./kariv-product-url.ts";
-import { stripHtml } from "./html.ts";
+import { MERCHANT_TEXT_FIELDS, merchantText, merchantTextDigest } from "./kariv-merchant-text-origin.ts";
 import { isKarivEligible } from "./kariv-gmc-policy.ts";
 import { selectProductTranslationRows } from "./kariv-catalog-translations.js";
 import { resolveListingDealerId } from "./kariv-marketplace-dealers.js";
 import { germanPublicationDecision, listingSourceLocale } from "./kariv-german-publication.js";
+import { merchantApparelIssues, readMerchantApparel } from "./merchant-apparel.ts";
+import { getKarivMerchantIdentifiers, isValidMerchantGtin } from "./product-identifiers.ts";
+import { externalKarivSellerId, type karivFeedAccount } from "./kariv-feed-account.ts";
 import type { MerchantTranslationRow, TranslatedFields } from "./merchant-translations.ts";
 
 export const KARIV_OFFER_TRANSLATION_FIELDS = [
   "name", "productTitle", "description", "productDescription", "short_description", "shortDescription", "slug", "google_title", "google_description",
+  ...MERCHANT_TEXT_FIELDS.map((field) => "merchant_ai_" + field),
 ];
 
 type KarivProduct = Product & { language?: string; source_locale?: string; source_language?: string };
-type Offer = { text: TranslatedFields; product: Product };
+type Offer = {
+  text: TranslatedFields; product: Product; apparel: ReturnType<typeof readMerchantApparel>;
+  identifiers: ReturnType<typeof getKarivMerchantIdentifiers>; externalSellerId: string | null;
+};
 
-function merchantText(value: string) {
-  return stripHtml(value.replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/giu, " "));
+function watchApparel(attributes: Product["attributes"]) {
+  const fields = readMerchantApparel(attributes);
+  const raw = new Map(Object.entries(attributes || {}).filter(([,value]) => typeof value === "string")
+    .map(([key, value]) => [key.trim().toLowerCase().replace(/[\s_-]+/g, ""), value.trim()]));
+  fields.color = fields.color.trim() || raw.get("farbe") || raw.get("dialcolor") || raw.get("dialcolour") || raw.get("zifferblattfarbe") || "";
+  const gender = fields.gender || raw.get("geschlecht")?.toLowerCase() || "";
+  const genders: Record<string, string> = { herren: "male", damen: "female", männer: "male", frauen: "female" };
+  fields.gender = genders[gender] ?? gender;
+  const age = fields.age_group || raw.get("altersgruppe")?.toLowerCase() || "";
+  const ages: Record<string, string> = { erwachsene: "adult", erwachsen: "adult", kinder: "kids", kleinkinder: "toddler", säuglinge: "infant", neugeborene: "newborn" };
+  fields.age_group = ages[age] ?? age;
+  if (/^(?:unknown|unbekannt|n\/?a|none|nicht angegeben|mehrfarbig|multicolor|various|verschieden)$/i.test(fields.color)) fields.color = "";
+  const errors = merchantApparelIssues(fields);
+  for (const { field } of errors) fields[field] = "";
+  return fields;
 }
 
 function countSkip(counts: Record<string, number>, reason: string) {
@@ -82,9 +102,12 @@ export function selectKarivOffers(
   rows: MerchantTranslationRow[],
   dealers: Map<string, { company_name: string }>,
   brands: Map<string, string>,
+  checkoutDealers: ReadonlySet<string>,
+  account: ReturnType<typeof karivFeedAccount>,
 ) {
   const { listings, skipped } = selectKarivPublicListings(products, rows, dealers, brands);
   const offers = new Map<string, Offer>();
+  const corrections: { id: string; title: string; fields: string[]; excluded: boolean }[] = [];
   for (const { product, de, sourceLocale, listing, publication, generated } of listings.values()) {
     if (!isKarivEligible(product)) { countSkip(skipped, "unavailable"); continue; }
     if ((product.currency || "EUR").trim().toUpperCase() !== "EUR") { countSkip(skipped, "non_eur"); continue; }
@@ -92,6 +115,17 @@ export function selectKarivOffers(
       countSkip(skipped, "missing_price"); continue;
     }
     if (!["new", "used", "refurbished"].includes(product.condition)) { countSkip(skipped, "merchant_condition"); continue; }
+    if (account.dealerId && account.dealerId !== listing.dealerId) { countSkip(skipped, "other_seller"); continue; }
+    const apparel = watchApparel(product.attributes);
+    const identifiers = getKarivMerchantIdentifiers(product, listing.brand);
+    const missing: string[] = (["color", "gender", "age_group"] as const).filter(field => !apparel[field]);
+    if (!checkoutDealers.has(listing.dealerId)) missing.push("checkout_unavailable");
+    const warnings: string[] = [];
+    if (product.gtin && !isValidMerchantGtin(product.gtin)) warnings.push("invalid_gtin");
+    if (typeof product.mpn === "string" && product.mpn.trim() && identifiers.mpn !== product.mpn.trim()) warnings.push("verify_mpn");
+    if (identifiers.identifierExists === null) warnings.push("verify_identifiers");
+    if (missing.length || warnings.length) corrections.push({ id: product.id, title: publication.title, fields: [...missing, ...warnings], excluded: !!missing.length });
+    if (missing.length) { countSkip(skipped, missing[0]); continue; }
 
     // Explicit German Merchant overrides may differ from the display copy. A
     // stale translated override cannot resurrect a field cleared by the editor.
@@ -110,10 +144,13 @@ export function selectKarivOffers(
     const description = validOverride ? descOverride : merchantText(publication.description);
     const text = {
       name, description, short_description: null, slug: de.slug_de || "",
-      generatedTitle: !!product.google_title && !!generated?.has("google_title:" + name),
-      generatedDescription: !!product.google_description && !!generated?.has("google_description:" + description),
+      generatedTitle: !!generated?.has((titleValid ? "google_title:" : "productTitle:") + name)
+        || de[titleValid ? "merchant_ai_google_title_de" : "merchant_ai_name_de"] === merchantTextDigest(name),
+      generatedDescription: !!generated?.has((validOverride ? "google_description:" : "productDescription:") + description)
+        || de[validOverride ? "merchant_ai_google_description_de" : "merchant_ai_description_de"] === merchantTextDigest(description),
     };
-    offers.set(product.id, { text, product: { ...product, images: publication.images } });
+    offers.set(product.id, { text, product: { ...product, images: publication.images }, apparel, identifiers,
+      externalSellerId: account.mode === "multi-seller" ? externalKarivSellerId(listing.dealerId) : null });
   }
-  return { offers, skipped };
+  return { offers, skipped, corrections };
 }

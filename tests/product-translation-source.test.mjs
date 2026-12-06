@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import ts from "typescript";
 import * as contentLanguage from "../lib/product-content-language.ts";
+import * as merchantOrigin from "../lib/kariv-merchant-text-origin.ts";
 import { translationSourceState } from "../lib/translation-source.ts";
 
 const fields = ["short_description", "meta_title", "meta_description"];
@@ -21,11 +22,12 @@ test("fresh AI-written fields are unsaved sources, not missing source text", () 
   }
 });
 
-function workflowFixture() {
+function workflowFixture(supabaseAdmin = {}) {
   const calls = [];
   const imports = {
+    "./kariv-merchant-text-origin.ts": merchantOrigin,
     "server-only": {},
-    "@/lib/supabase-admin": {},
+    "@/lib/supabase-admin": { supabaseAdmin },
     "@/lib/translate": {},
     "@/lib/product-content-language": contentLanguage,
     "@/lib/translation-sync": { syncTranslations: async (args) => { calls.push(args); return { failures: [] }; } },
@@ -38,6 +40,31 @@ function workflowFixture() {
   }, module, module.exports);
   return { ...module.exports, calls };
 }
+
+test("Kariv saves exact accepted AI text with its field and locale, independently of human-reviewed translations", async () => {
+  const writes = [];
+  const workflow = workflowFixture({ from(table) {
+    assert.equal(table, "translations");
+    return { upsert: async (rows) => { writes.push(...rows); return { error: null }; } };
+  } });
+  const form = new FormData();
+  form.set("merchant_ai_name", "Tudor 1926");
+  form.set("merchant_ai_description", "<p>Vor der Bearbeitung.</p>");
+  const fields = { name: "Tudor 1926", description: "<p>Vom Redakteur neu geschrieben.</p>" };
+  const store = { id: contentLanguage.KARIV_GLAMOUR_STORE_ID, google_content_language: "de", enabled_locales: ["de"] };
+  const prepare = (forStore, editorForm) => workflow.prepareProductContentForSave({ store: forStore, declaredLocale: "de", fields, editorForm });
+  const result = await prepare(store, form);
+  assert.deepEqual(result.incomingTranslations, [{
+    fieldName: "merchant_ai_name", locale: "de", translator: "ai", value: merchantOrigin.merchantTextDigest("Tudor 1926"),
+  }]);
+  await workflow.saveIncomingProductTranslations(store, "watch", result.incomingTranslations);
+  assert.deepEqual(writes, [{
+    store_id: store.id, entity_type: "product", entity_id: "watch", field_name: "merchant_ai_name",
+    locale: "de", value: merchantOrigin.merchantTextDigest("Tudor 1926"), translator: "ai",
+  }]);
+  assert.deepEqual((await prepare(store, new FormData())).incomingTranslations, []);
+  assert.deepEqual((await prepare({ ...store, id: "other" }, form)).incomingTranslations, []);
+});
 
 test("save workflow translates the exact Search Engine Listing and original short-description fields", async () => {
   const workflow = workflowFixture();

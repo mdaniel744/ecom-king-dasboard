@@ -4,12 +4,12 @@ import { createMarketPriceConverter } from "@/lib/market-pricing";
 import type { Product, Store } from "@/lib/types";
 import { resolveProductMpn } from "@/lib/product-identifiers";
 import { loadMerchantTranslationRows, MerchantTranslationError } from "@/lib/merchant-translations";
-import { merchantApparelIssues, merchantApparelXml, readMerchantApparel } from "@/lib/merchant-apparel";
+import { merchantApparelXml } from "@/lib/merchant-apparel";
 import { getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
 import { isKarivEligible } from "@/lib/kariv-gmc-policy";
 import { resolveListingDealerId } from "@/lib/kariv-marketplace-dealers";
-import { loadKarivInventory, loadKarivRows } from "@/lib/kariv-public-inventory";
-import { selectKarivOffers } from "@/lib/kariv-merchant-offers";
+import { loadKarivRows } from "@/lib/kariv-public-inventory";
+import { loadKarivFeedInventory } from "@/lib/kariv-feed-inventory";
 import type { TranslatedFields } from "@/lib/merchant-translations";
 import { karivGmcQuotaThreshold } from "@/lib/kariv-gmc-guard";
 
@@ -40,14 +40,6 @@ function merchantTextXml(field: "title" | "description", value: string, generate
     return `<g:structured_${field}><g:digital_source_type>trained_algorithmic_media</g:digital_source_type><g:content>${content}</g:content></g:structured_${field}>`;
   }
   return `<g:${field}>${content}</g:${field}>`;
-}
-
-// Older watch imports use free-text values for optional Google attributes.
-// Preserve their valid attributes without letting one invalid value break the file.
-function karivApparelXml(attributes: Product["attributes"]) {
-  const fields = readMerchantApparel(attributes);
-  for (const issue of merchantApparelIssues(fields)) fields[issue.field] = "";
-  return merchantApparelXml(fields);
 }
 
 export async function GET(
@@ -100,7 +92,7 @@ async function generateFeed(request: Request, storeId: string) {
     return new Response("This language or delivery market is not configured for the store.", { status: 400, headers: ERROR_HEADERS });
   }
 
-  const inventory = kariv ? await loadKarivInventory(supabaseAdmin, storeId) : null;
+  const inventory = kariv ? await loadKarivFeedInventory(supabaseAdmin, storeId) : null;
   const products: Product[] = inventory?.products ?? [];
   for (let from = 0; !kariv; from += 500) {
     const { data, error } = await supabaseAdmin
@@ -163,11 +155,10 @@ async function generateFeed(request: Request, storeId: string) {
   let dealerInventoryCount = 0;
   let translatedProducts: Product[];
   if (inventory) {
-    const { dealers, translations } = inventory;
+    const { dealers } = inventory;
     dealerInventoryCount = products.filter((product) => dealers.has(resolveListingDealerId(product)) && isKarivEligible(product)).length;
-    const selected = selectKarivOffers(products, translations, dealers, brands);
-    skipped = selected.skipped;
-    translatedProducts = Array.from(selected.offers.values(), ({ product, text }) => {
+    skipped = inventory.skipped;
+    translatedProducts = Array.from(inventory.offers.values(), ({ product, text }) => {
       feedText.set(product.id, text);
       return product;
     });
@@ -191,9 +182,11 @@ async function generateFeed(request: Request, storeId: string) {
   const items = translatedProducts.flatMap((p: Product) => {
       const text = feedText.get(p.id)!;
       const link = buildProductLink(store as Store, p, locale, text.slug);
-      const effectiveMpn = resolveProductMpn(p);
+      const offer = inventory?.offers.get(p.id);
+      const gtin = offer ? offer.identifiers.gtin : p.gtin;
+      const effectiveMpn = offer ? offer.identifiers.mpn : resolveProductMpn(p);
       const brand = (p.brand_id && brands.get(p.brand_id)) || p.brand;
-      const hasIdentifier = Boolean(p.gtin || (brand && effectiveMpn));
+      const identifierExists = offer ? offer.identifiers.identifierExists : (gtin || (brand && effectiveMpn)) ? "yes" : "no";
       const productType = breadcrumb(p.category_id);
       const additionalImages = (p.images ?? []).slice(1, 10);
       const priceForFeed = (amount: number) => converter ? converter.convert(amount, p.currency) : { amount, currency: "EUR" };
@@ -207,6 +200,7 @@ async function generateFeed(request: Request, storeId: string) {
       return `
   <item>
     <g:id>${escapeXml(p.id)}</g:id>
+    ${offer?.externalSellerId ? `<g:external_seller_id>${offer.externalSellerId}</g:external_seller_id>` : ""}
     ${merchantTextXml("title", text.name, text.generatedTitle)}
     ${merchantTextXml("description", text.description, text.generatedDescription)}
     ${!kariv || p.family_id ? `<g:item_group_id>${escapeXml(p.family_id ?? p.id)}</g:item_group_id>` : ""}
@@ -218,13 +212,13 @@ async function generateFeed(request: Request, storeId: string) {
     <g:availability>${p.status === "active" ? "in_stock" : "out_of_stock"}</g:availability>
     <g:price>${escapeXml(formatPrice(marketPrice.amount, marketPrice.currency))}</g:price>
     ${marketSalePrice ? `<g:sale_price>${escapeXml(formatPrice(marketSalePrice.amount, marketSalePrice.currency))}</g:sale_price>` : ""}
-    ${p.gtin ? `<g:gtin>${escapeXml(p.gtin)}</g:gtin>` : ""}
+    ${gtin ? `<g:gtin>${escapeXml(gtin)}</g:gtin>` : ""}
     ${effectiveMpn ? `<g:mpn>${escapeXml(effectiveMpn)}</g:mpn>` : kariv ? "" : "<g:mpn/>"}
     ${brand ? `<g:brand>${escapeXml(brand)}</g:brand>` : ""}
-    ${kariv ? karivApparelXml(p.attributes) : merchantApparelXml(p.attributes)}
+    ${merchantApparelXml(offer?.apparel ?? p.attributes)}
     <g:canonical_link>${escapeXml(link)}</g:canonical_link>
     ${additionalImages.map((img: string) => `<g:additional_image_link>${escapeXml(img)}</g:additional_image_link>`).join("\n    ")}
-    <g:identifier_exists>${hasIdentifier ? "yes" : "no"}</g:identifier_exists>
+    ${identifierExists ? `<g:identifier_exists>${identifierExists}</g:identifier_exists>` : ""}
   </item>`;
   });
 
@@ -236,6 +230,7 @@ async function generateFeed(request: Request, storeId: string) {
       event: exceeded ? "kariv_gmc_quota_exceeded" : unexpectedlyEmpty ? "kariv_gmc_xml_empty" : "kariv_gmc_xml_generated",
       scanned: products.length, generated: items.length, emitted: exceeded ? 0 : items.length,
       skipped: products.length - items.length, exclusions: skipped, threshold,
+      accountMode: inventory?.account.mode, productsNeedingCorrections: inventory?.corrections.length,
     };
     if (exceeded) {
       console.error(JSON.stringify(metrics));

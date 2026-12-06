@@ -1,12 +1,18 @@
 "use server";
 
 import { randomBytes } from "crypto";
+import { getCurrentStore } from "@/lib/get-current-store";
+import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
 
 export async function generateMpn(
   name: string,
   brand: string | null,
   categoryName: string | null
 ): Promise<{ mpn: string | null; error?: string }> {
+  const store = await getCurrentStore();
+  if (store.id === KARIV_GLAMOUR_STORE_ID) {
+    return { mpn: null, error: "Use the watch manufacturer's reference or part number." };
+  }
   const apiKey = process.env.DEEPSEEK_API_KEY;
   if (!apiKey) return { mpn: null, error: "DeepSeek API key not configured." };
 

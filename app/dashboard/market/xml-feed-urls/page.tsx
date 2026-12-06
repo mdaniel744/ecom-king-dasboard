@@ -1,9 +1,43 @@
 import { getCurrentStore } from "@/lib/get-current-store";
 import { SettingsForm } from "@/app/dashboard/settings/settings-form";
 import { isKarivMerchantStore } from "@/lib/merchant-locales";
+import { loadKarivFeedInventory } from "@/lib/kariv-feed-inventory";
+import { karivFeedAccount } from "@/lib/kariv-feed-account";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import Link from "next/link";
 
-export default async function XmlFeedUrlsPage() {
+const correctionLabels: Record<string, string> = {
+  color: "Enter the watch or dial color", age_group: "Confirm the age group", gender: "Confirm the intended gender",
+  checkout_unavailable: "Verify dealer payment and checkout availability", invalid_gtin: "Verify the manufacturer's GTIN",
+  verify_mpn: "Verify the manufacturer's part number", verify_identifiers: "Check manufacturer identifiers",
+};
+
+async function KarivFeedReview({ storeId }: { storeId: string }) {
+  let inventory;
+  try {
+    inventory = await loadKarivFeedInventory(supabaseAdmin, storeId);
+  } catch {
+    return <p role="alert">The catalog or dealer checkout status could not be verified. Check the ECOM server logs and retry.</p>;
+  }
+  return <section className="mt-6 space-y-3">
+    <h2 className="text-lg font-semibold">German feed readiness</h2>
+    <p>{inventory.products.length} active listings reviewed. {inventory.offers.size} meet the feed checks. {inventory.corrections.length} require attention.</p>
+    {Object.keys(inventory.skipped).length > 0 && <p className="text-sm text-muted-foreground">
+      Excluded by first reason: {Object.entries(inventory.skipped).map(([reason, count]) => `${reason.replaceAll("_", " ")} (${count})`).join(", ")}.
+    </p>}
+    {inventory.corrections.length > 0 && <table className="w-full text-left text-sm"><thead><tr><th>Watch</th><th>Feed status</th><th>Review</th></tr></thead>
+      <tbody>{inventory.corrections.map(row => <tr key={row.id} className="border-t align-top">
+        <td className="py-2 pr-3"><Link className="underline" href={`/dashboard/products/${encodeURIComponent(row.id)}/edit`}>{row.title}</Link></td>
+        <td className="py-2 pr-3">{row.excluded ? "Excluded" : "Included"}</td>
+        <td className="py-2">{row.fields.map(key => correctionLabels[key] || key).join(". ")}</td>
+      </tr>)}</tbody></table>}
+  </section>;
+}
+
+export default async function XmlFeedUrlsPage({ searchParams }: { searchParams: Promise<{ review?: string }> }) {
   const store = await getCurrentStore();
+  const kariv = isKarivMerchantStore(store);
+  const mode = kariv ? karivFeedAccount().mode : null;
 
   return (
     <div>
@@ -15,6 +49,17 @@ export default async function XmlFeedUrlsPage() {
       </p>
 
       <SettingsForm store={store} section="xml-feed-urls" />
+      {kariv && <div className="mt-4 space-y-2">
+        <p>Merchant Center account mode: {mode}.</p>
+        {mode === "standard" && <p className="text-sm">
+          Kariv uses a standard Merchant Center account. This feed combines watches sold by independent dealers.
+          Google requires an account structure that represents those sellers, so the combined catalog has an eligibility issue
+          even when individual watches pass the feed checks.{" "}
+          <a className="underline" href="https://support.google.com/merchants/answer/15108683">Google’s marketplace account guidance</a>
+        </p>}
+        <Link className="underline" href="?review=1">Check German feed readiness</Link>
+        {(await searchParams).review === "1" && <KarivFeedReview storeId={store.id} />}
+      </div>}
     </div>
   );
 }

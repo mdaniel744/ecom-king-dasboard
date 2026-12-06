@@ -2,12 +2,14 @@
 import { existsSync } from "node:fs";
 import { SaxesParser } from "saxes";
 import { KARIV_GLAMOUR_STORE_ID } from "../lib/tenant-ids.js";
+import { isValidMerchantGtin } from "../lib/kariv-watch-identifiers.js";
 
 const storeId = KARIV_GLAMOUR_STORE_ID;
 const base = process.argv.find((arg) => arg.startsWith("--base="))?.slice(7) || "https://mycontainergmbh.com";
 const details = process.argv.includes("--details");
 const googleNamespace = "http://base.google.com/ns/1.0";
-const googleFields = new Set(["id", "title", "description", "link", "price", "availability", "canonical_link"]);
+const googleFields = new Set(["id", "title", "description", "link", "price", "availability", "canonical_link",
+  "color", "gender", "age_group", "gtin", "mpn", "identifier_exists", "external_seller_id"]);
 
 function inspectXml(xml) {
   const parser = new SaxesParser({ xmlns: true });
@@ -72,15 +74,20 @@ function inspectXml(xml) {
       }
       if (!/^\d+\.\d{2} EUR$/.test(item.price) || !(parseFloat(item.price) > 0)) errors.push(label + " has an invalid EUR price");
       if (item.availability !== "in_stock") errors.push(label + " is not in stock");
+      if (!item.color?.trim() || !["male","female","unisex"].includes(item.gender)
+        || !["newborn","infant","toddler","kids","adult"].includes(item.age_group)) errors.push(label + " lacks required watch attributes");
+      if (item.gtin !== undefined && !isValidMerchantGtin(item.gtin)) errors.push(label + " has an invalid GTIN");
+      if (item.external_seller_id !== undefined && !/^[A-Za-z0-9.~_-]{1,50}$/.test(item.external_seller_id)) errors.push(label + " has an invalid seller ID");
       if (id) offers.set(id, item);
       item = null;
     }
     path.pop();
   });
   parser.write(xml).close();
-  if (channelCount !== 1 || language.trim() !== "de") errors.push("Expected one German RSS channel");
+  const germanChannel = channelCount === 1 && language.trim() === "de";
+  if (!germanChannel) errors.push("Expected one German RSS channel");
   if (!itemCount && !process.argv.includes("--inventory")) errors.push("The published feed is empty; verify against inventory");
-  return { itemCount, offers, errors };
+  return { itemCount, offers, errors, germanChannel };
 }
 
 async function auditPublic() {
@@ -116,18 +123,50 @@ async function auditPublic() {
   return { verified, canonicalOffers };
 }
 
-// Optional database comparison. The normal deployment smoke check needs only the public URL.
-async function auditInventory(offers) {
-  if (existsSync(".env.local")) process.loadEnvFile(".env.local");
-  const [{ createClient }, { selectKarivOffers }, { loadKarivInventory }, { karivProductUrl }] = await Promise.all([
-    import("@supabase/supabase-js"), import("../lib/kariv-merchant-offers.ts"),
-    import("../lib/kariv-public-inventory.ts"), import("../lib/kariv-product-url.ts"),
-  ]);
+async function inventoryTools() {
+  const [{ createClient }, { createJiti }] = await Promise.all([import("@supabase/supabase-js"), import("jiti")]);
+  const loader = createJiti(import.meta.url);
+  const { loadKarivFeedInventory } = await loader.import("../lib/kariv-feed-inventory.ts");
+  const { karivProductUrl } = await loader.import("../lib/kariv-product-url.ts");
   const client = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { products, translations, dealers, brands } = await loadKarivInventory(client, storeId);
-  const { offers: expected, skipped } = selectKarivOffers(products, translations, dealers, brands);
+  return { client, loadKarivFeedInventory, karivProductUrl };
+}
+
+// The live XML route remains free to withdraw legitimately unavailable products.
+// Stop only the build that would switch an existing populated feed to zero.
+async function checkProductionRollout() {
+  const { default: nextEnv } = await import("@next/env");
+  nextEnv.loadEnvConfig(process.cwd(), false);
+  const project = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (process.env.LOCAL_DEMO_MODE === "true" || !URL.canParse(project) ||
+      new URL(project).hostname !== "wizrktgdocaemfkzlkxp.supabase.co") return;
+
+  const { client, loadKarivFeedInventory } = await inventoryTools();
+  const probe = await client.rpc("kariv_checkout_ready_dealers", { p_store_id: storeId }).select("dealer_user_id").limit(1);
+  if (probe.error || !Array.isArray(probe.data)) {
+    throw new Error("Kariv build stopped. Check the production Supabase connection and install the dealer checkout migration before deployment.");
+  }
+  const { products, offers, dealers } = await loadKarivFeedInventory(client, storeId);
+  console.log(JSON.stringify({ event: "kariv_gmc_rollout_check", active: products.length, projectedOffers: offers.size }));
+  if (offers.size || !dealers.size) return;
+  const feed = new URL("/api/feeds/" + storeId + "/google.xml?market=DE&locale=de", base);
+  const response = await fetch(feed, { redirect: "error", signal: AbortSignal.timeout(75000) });
+  if (!response.ok || !/^(?:application\/(?:rss\+)?xml|text\/xml)(?:;|$)/i.test(response.headers.get("content-type") || "")) {
+    throw new Error("Kariv build stopped. The current German XML feed could not be verified.");
+  }
+  const live = inspectXml(await response.text());
+  if (!live.germanChannel) throw new Error("Kariv build stopped. The current source did not return the German RSS channel.");
+  if (live.itemCount) {
+    throw new Error(`Kariv build stopped. The current German feed has ${live.itemCount} offers and this release would publish zero. Review dealer payment readiness and product exclusions before deployment.`);
+  }
+}
+
+async function auditInventory(offers) {
+  if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+  const { client, loadKarivFeedInventory, karivProductUrl } = await inventoryTools();
+  const { products, offers: expected, skipped } = await loadKarivFeedInventory(client, storeId);
   const normalize = (value) => value.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "").replace(/\s+/g, " ").trim();
   const mismatches = [];
   for (const [id, item] of offers ?? []) {
@@ -136,7 +175,11 @@ async function auditInventory(offers) {
     const { product, text } = offer;
     if (product.price.toFixed(2) + " EUR" !== item.price || item.link !== karivProductUrl(product, text.slug) ||
         normalize(text.name) !== normalize(item.title ?? "") || normalize(text.description) !== normalize(item.description ?? "") ||
-        text.generatedTitle !== Boolean(item.titleSource) || text.generatedDescription !== Boolean(item.descriptionSource)) mismatches.push(id);
+        text.generatedTitle !== Boolean(item.titleSource) || text.generatedDescription !== Boolean(item.descriptionSource) ||
+        (item.external_seller_id ?? null) !== offer.externalSellerId || (item.gtin ?? null) !== offer.identifiers.gtin ||
+        (item.mpn ?? null) !== offer.identifiers.mpn || (item.identifier_exists ?? null) !== offer.identifiers.identifierExists ||
+        item.gender !== offer.apparel.gender || item.age_group !== offer.apparel.age_group ||
+        item.color !== offer.apparel.color.split("/").map(value => value.trim()).join("/")) mismatches.push(id);
   }
   const absent = offers ? [...expected.keys()].filter((id) => !offers.has(id)) : [];
   console.log(JSON.stringify({ scannedActive: products.length, exclusions: skipped, expectedOffers: expected.size,
@@ -146,9 +189,13 @@ async function auditInventory(offers) {
 }
 
 try {
-  const { verified, canonicalOffers } = await auditPublic();
-  const inventoryValid = !process.argv.includes("--inventory") || await auditInventory(canonicalOffers);
-  if (process.argv.includes("--verify") && (!verified || !inventoryValid)) process.exitCode = 1;
+  if (process.argv.includes("--prebuild")) {
+    await checkProductionRollout();
+  } else {
+    const { verified, canonicalOffers } = await auditPublic();
+    const inventoryValid = !process.argv.includes("--inventory") || await auditInventory(canonicalOffers);
+    if (process.argv.includes("--verify") && (!verified || !inventoryValid)) process.exitCode = 1;
+  }
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

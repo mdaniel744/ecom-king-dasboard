@@ -12,6 +12,7 @@ const link = "https://24kariv.com/product/meine-uhr";
 const item = '<item><m:id>watch&amp;band</m:id><m:title>A &amp; B</m:title>' +
   '<m:description><![CDATA[Armbanduhr mit <item><m:id>watch&band</m:id></item>]]></m:description>' +
   '<m:price>100.00 EUR</m:price><m:availability>in_stock</m:availability>' +
+  '<m:color>Blau</m:color><m:gender>unisex</m:gender><m:age_group>adult</m:age_group>' +
   '<m:link>' + link + '</m:link><m:canonical_link>' + link + '</m:canonical_link></item>';
 const feed = (items) => '<rss xmlns:m="http://base.google.com/ns/1.0"><channel><language>de</language>' + items + '</channel></rss>';
 
@@ -43,6 +44,8 @@ test("public verifier parses real XML and fails invalid offers and additional co
 
   for (const [badXml, diagnostic] of [
     [feed(item + item), /duplicate g:id/],
+    [feed(item.replace("<m:age_group>adult</m:age_group>", "")), /required watch attributes/],
+    [feed(item.replace("<m:color>", "<m:gtin>wrong</m:gtin><m:color>")), /invalid GTIN/],
     [feed(structuredItem.replace(markedTitle, markedTitle + "<m:title>A</m:title>")), /duplicate title/],
     [feed(structuredItem.replace("trained_algorithmic_media", "wrong")), /invalid title digital source/],
     [feed(item.replace("<m:id>watch&amp;band</m:id>", "<id>wrong namespace</id>")), /missing or duplicate g:id/],
@@ -60,4 +63,60 @@ test("public verifier parses real XML and fails invalid offers and additional co
   xml = feed(item);
   allMarkets = true;
   await assert.rejects(run(process.execPath, args), { code: 1 });
+});
+
+test("production build protects a populated German feed and permits sold-out inventory", async (t) => {
+  const project = "https://wizrktgdocaemfkzlkxp.supabase.co";
+  const store = "7efd71bc-0287-4f40-8a2f-1de330c49522";
+  let rpcInstalled = false;
+  let stock = true;
+  let published = feed(item);
+  let feedRequests = 0;
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    if (url.pathname.startsWith("/api/feeds/")) {
+      feedRequests++;
+      return res.writeHead(200, { "Content-Type": "application/xml" }).end(published);
+    }
+    let data = [];
+    const endpoint = url.pathname.split("/").pop();
+    if (endpoint === "kariv_checkout_ready_dealers" && !rpcInstalled) {
+      return res.writeHead(404, { "Content-Type": "application/json" }).end('{"code":"PGRST202","message":"missing RPC"}');
+    }
+    if (endpoint === "stores") data = { owner_user_id: "owner" };
+    if (endpoint === "products" && stock && !url.searchParams.has("id")) {
+      data = [{ id: "watch", store_id: store, dealer_id: "dealer", status: "active", stock_quantity: 1 }];
+    }
+    if (endpoint === "dealer_applications") {
+      data = [{ id: "application", dealer_user_id: "dealer", status: "approved", company_name: "Uhrenhaus", created_at: "2026-12-01T00:00:00Z" }];
+    }
+    const count = Array.isArray(data) ? data.length : 1;
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Range": count ? "0-0/1" : "*/0" }).end(JSON.stringify(data));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const local = "http://127.0.0.1:" + server.address().port;
+  const redirect = `const raw=globalThis.fetch; globalThis.fetch=(input, options) => {
+    const url = new URL(input.url ?? input);
+    if (url.origin === ${JSON.stringify(project)}) return raw(${JSON.stringify(local)} + url.pathname + url.search, options);
+    if (url.origin === ${JSON.stringify(local)}) return raw(input, options);
+    throw new Error("Unexpected network request");
+  };`;
+  const args = ["--import", "data:text/javascript," + encodeURIComponent(redirect), script, "--prebuild", "--base=" + local];
+  const verify = (url) => run(process.execPath, args, { env: {
+    ...process.env, NEXT_PUBLIC_SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: "fixture-only", LOCAL_DEMO_MODE: "false",
+  } });
+  await verify(local);
+  await assert.rejects(verify(project), (error) => error.code === 1 && /install the dealer checkout migration/.test(error.stderr));
+  assert.equal(feedRequests, 0);
+  rpcInstalled = true;
+  await assert.rejects(verify(project), (error) => error.code === 1 && /1 offers.*publish zero/.test(error.stderr));
+  published = feed("");
+  await verify(project);
+  published = "<html>wrong source</html>";
+  await assert.rejects(verify(project), (error) => error.code === 1 && /German RSS channel/.test(error.stderr));
+  stock = false;
+  await verify(project);
+  assert.equal(feedRequests, 3);
 });

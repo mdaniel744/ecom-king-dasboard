@@ -10,11 +10,13 @@ import {
   type ProductContentValues,
 } from "@/lib/product-content-language";
 import type { Product, Store } from "@/lib/types";
+import { editorOriginRows, type OriginField } from "./kariv-merchant-text-origin.ts";
 
 type IncomingTranslation = {
-  fieldName: ProductContentField;
+  fieldName: ProductContentField | OriginField;
   locale: string;
   value: string;
+  translator?: "ai";
 };
 
 export type PreparedProductContent = {
@@ -51,16 +53,22 @@ export async function prepareProductContentForSave({
   declaredLocale,
   fields,
   categoryPath,
+  editorForm,
 }: {
   store: Store;
   declaredLocale?: string | null;
   fields: ProductContentValues;
   categoryPath?: string | null;
+  editorForm?: FormData;
 }): Promise<PreparedProductContent> {
   const sourceLocale = store.google_content_language.trim().toLowerCase() || "en";
   const actualLocale = resolveIncomingProductLocale({ store, declaredLocale, fields });
-  if (!usesKarivProductLanguagePolicy(store) || actualLocale === sourceLocale) {
+  if (!usesKarivProductLanguagePolicy(store)) {
     return { actualLocale, primary: fields, incomingTranslations: [] };
+  }
+  if (actualLocale === sourceLocale) {
+    const incomingTranslations = editorForm ? editorOriginRows(editorForm, fields, fields, actualLocale, sourceLocale) : [];
+    return { actualLocale, primary: fields, incomingTranslations };
   }
 
   const primary = { ...fields };
@@ -81,6 +89,7 @@ export async function prepareProductContentForSave({
     incomingTranslations.push({ fieldName, locale: actualLocale, value });
   }
 
+  if (editorForm) incomingTranslations.push(...editorOriginRows(editorForm, fields, primary, actualLocale, sourceLocale));
   return { actualLocale, primary, incomingTranslations };
 }
 
@@ -99,20 +108,20 @@ export async function saveIncomingProductTranslations(
       field_name: translation.fieldName,
       locale: translation.locale,
       value: translation.value,
-      // This is the operator/import file's original copy, not generated text.
-      translator: "human",
+      // Ordinary input is reviewer-approved and locked. Separate origin
+      // records identify an exact generative source regardless of that lock.
+      translator: translation.translator ?? "human",
     })),
     { onConflict: "entity_type,entity_id,field_name,locale" }
   );
   if (error) throw new Error(`Product translations could not be saved: ${error.message}`);
   // Best-effort because older deployments may not have this optional column.
-  await supabaseAdmin
-    .from("translations")
-    .update({ needs_review: false })
-    .eq("store_id", store.id)
-    .eq("entity_type", "product")
-    .eq("entity_id", productId)
-    .in("locale", [...new Set(translations.map((translation) => translation.locale))]);
+  const reviewed = translations.filter((translation) => !translation.translator);
+  for (const locale of new Set(reviewed.map((translation) => translation.locale))) {
+    await supabaseAdmin.from("translations").update({ needs_review: false })
+      .eq("store_id", store.id).eq("entity_type", "product").eq("entity_id", productId).eq("locale", locale)
+      .in("field_name", reviewed.filter((translation) => translation.locale === locale).map((translation) => translation.fieldName));
+  }
 }
 
 export async function syncProductTranslations(
