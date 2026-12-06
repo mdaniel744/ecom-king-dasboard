@@ -185,6 +185,7 @@ export async function createProduct(formData: FormData): Promise<ActionResult> {
       store,
       declaredLocale: formData.get("content_language") as string | null,
       fields: productContentValues(rawPayload),
+      editorForm: formData,
       categoryPath: await buildMerchantProductType(store.id, rawPayload.category_id),
     });
     const payload = { ...rawPayload, ...prepared.primary };
@@ -221,6 +222,7 @@ export async function updateProduct(productId: string, formData: FormData): Prom
       store,
       declaredLocale: formData.get("content_language") as string | null,
       fields: productContentValues(rawPayload),
+      editorForm: formData,
       categoryPath: await buildMerchantProductType(store.id, rawPayload.category_id),
     });
     const payload = { ...rawPayload, ...prepared.primary };

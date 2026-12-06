@@ -13,3 +13,5 @@ export type ProductIdentifierInput = {
 export function resolveProductMpn(product: ProductIdentifierInput): string | null {
   return product.mpn?.trim() || product.reference_number?.trim() || null;
 }
+
+export { isValidMerchantGtin, getKarivMerchantIdentifiers } from "./kariv-watch-identifiers.js";

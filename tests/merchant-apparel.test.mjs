@@ -125,6 +125,7 @@ test("XML feed keeps the full catalog when a legacy product uses Women as its sa
     return query;
   } };
   const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
+    "@/lib/kariv-feed-inventory": {},
     "@/lib/merchant-locales": merchantLocales,
     "@/lib/kariv-gmc-policy": {}, "@/lib/kariv-gmc-guard": {},
     "@/lib/kariv-marketplace-dealers": {}, "@/lib/kariv-merchant-offers": {}, "@/lib/kariv-public-inventory": {},

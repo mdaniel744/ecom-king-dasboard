@@ -41,6 +41,8 @@ import { CreatableCombobox } from "@/components/ui/creatable-combobox";
 import { FamilyDialog } from "@/app/dashboard/product-families/family-dialog";
 import { suggestGoogleCategory } from "./suggest-category-action";
 import { generateMpn } from "./generate-mpn-action";
+import { getKarivMerchantIdentifiers } from "@/lib/product-identifiers";
+import type { MerchantTextField } from "@/lib/kariv-merchant-text-origin";
 import { productDescriptionTextToHtml } from "@/lib/product-description-format";
 import { applyKarivListingResult, KARIV_LISTING_ROLE, prepareKarivListing } from "@/lib/kariv-listing-copy";
 import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
@@ -129,7 +131,13 @@ export function ProductForm({
   const [selectedCollectionId, setSelectedCollectionId] = useState(product?.collection_id ?? "");
   const [referenceNumber, setReferenceNumber] = useState(product?.reference_number ?? "");
   const [mpn, setMpn] = useState(product?.mpn ?? product?.reference_number ?? "");
+  const karivFeedMpn = kariv ? getKarivMerchantIdentifiers({ mpn, reference_number: referenceNumber }).mpn : null;
   const [isGeneratingMpn, setIsGeneratingMpn] = useState(false);
+  const [aiOutputs, setAiOutputs] = useState<Partial<Record<MerchantTextField, { value: string; locale: string }>>>({});
+  function rememberAiOutput(field: MerchantTextField, value: string) {
+    if (kariv) setAiOutputs((previous) => ({ ...previous, [field]: { value, locale: contentLanguage } }));
+    return value;
+  }
   const [googleProductCategory, setGoogleProductCategory] = useState(product?.google_product_category ?? "");
   const [googleTitle, setGoogleTitle] = useState(product?.google_title ?? "");
   const [googleDescription, setGoogleDescription] = useState(product?.google_description ?? "");
@@ -244,6 +252,11 @@ export function ProductForm({
   function handleSubmit(formData: FormData) {
     setError(null);
     setFieldErrors({});
+    for (const [field, output] of Object.entries(aiOutputs)) {
+      if (output.locale === contentLanguage && formData.get(field) === output.value) {
+        formData.set("merchant_ai_" + field, output.value.trim());
+      }
+    }
 
     const statusVal = formData.get("status") as string;
     const returnFamilyId = (formData.get("family_id") as string)?.trim();
@@ -485,7 +498,7 @@ export function ProductForm({
                       description="The name of your product as it will appear on Google Shopping and your storefront. Be specific and include key details like size, color, or material. Google cuts off titles longer than 150 characters."
                     />
                   </div>
-                  <AIWriteButton getValue={() => name} onResult={setName} fieldRole="name" targetLocale={contentLanguage} sourceLocale="auto" showLocaleSelector={false} />
+                  <AIWriteButton getValue={() => name} onResult={(value) => setName(rememberAiOutput("name", value))} fieldRole="name" targetLocale={contentLanguage} sourceLocale="auto" showLocaleSelector={false} />
                 </div>
                 <Input
                   id="name"
@@ -559,7 +572,7 @@ export function ProductForm({
                     onResult={(text) => {
                       const updated = kariv ? applyKarivListingResult(document, sanitizeHtml(description), text, contentLanguage) : productDescriptionTextToHtml(text);
                       if (kariv && updated.length > 10000) throw new Error("The revised description exceeds the 10,000 character limit.");
-                      setDescription(updated);
+                      setDescription(rememberAiOutput("description", updated));
                     }}
                     fieldRole={kariv ? KARIV_LISTING_ROLE : "description"}
                     targetLocale={contentLanguage}
@@ -972,7 +985,7 @@ export function ProductForm({
                   <Label htmlFor="reference_number">Reference Number <span className="text-xs font-normal text-muted-foreground">(optional)</span></Label>
                   <FieldInfo
                     title="Reference Number"
-                    description="The manufacturer's own public reference/model number for this exact item (e.g. a watch reference number). When provided, it is automatically used as the Google Merchant MPN unless you enter a different MPN."
+                    description={kariv ? "Enter the manufacturer's documented reference for this exact watch, including any variant suffix." : "The manufacturer's own public reference/model number for this exact item (e.g. a watch reference number). When provided, it is automatically used as the Google Merchant MPN unless you enter a different MPN."}
                   />
                 </div>
                 <Input
@@ -983,7 +996,7 @@ export function ProductForm({
                 />
                 <FieldError name="reference_number" errors={fieldErrors} />
                 <p className="text-xs text-muted-foreground">
-                  Automatically used as the Google Merchant MPN unless you enter a different MPN.
+                  {kariv ? "Check the reference against the watch papers or the manufacturer's model page." : "Automatically used as the Google Merchant MPN unless you enter a different MPN."}
                 </p>
               </div>
             </CardContent>
@@ -1034,10 +1047,12 @@ export function ProductForm({
                     <Label htmlFor="mpn">MPN <span className="text-xs font-normal text-muted-foreground">(optional, recommended for Google)</span></Label>
                     <FieldInfo
                       title="MPN (Manufacturer Part Number)"
-                      description="A unique code identifying this exact product model. The product Reference Number is copied here automatically when available. You may enter a different MPN or generate one; an explicit MPN takes priority. Google requires Brand together with MPN when no GTIN is available."
+                      description={kariv
+                        ? "Use the manufacturer's part number for this exact watch. Check the reference on its papers or the manufacturer's specifications. If it has no documented part number, leave this field empty."
+                        : "A unique code identifying this exact product model. The product Reference Number is copied here automatically when available. You may enter a different MPN or generate one; an explicit MPN takes priority. Google requires Brand together with MPN when no GTIN is available."}
                     />
                   </div>
-                  <Button
+                  {!kariv && <Button
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -1047,7 +1062,7 @@ export function ProductForm({
                   >
                     <Sparkles className="h-3 w-3" />
                     {isGeneratingMpn ? "Generating..." : "Generate"}
-                  </Button>
+                  </Button>}
                 </div>
                 <Input
                   id="mpn"
@@ -1061,7 +1076,9 @@ export function ProductForm({
                 />
                 <FieldError name="mpn" errors={fieldErrors} />
                 <p className="text-xs text-muted-foreground">
-                  Reference Number is used automatically. Brand is also needed for a valid Brand + MPN identifier.
+                  {kariv
+                    ? karivFeedMpn ? `Merchant feed MPN: ${karivFeedMpn}` : "The feed will omit the MPN. Enter the manufacturer's documented reference when available."
+                    : "Reference Number is used automatically. Brand is also needed for a valid Brand + MPN identifier."}
                 </p>
               </div>
 
@@ -1111,7 +1128,7 @@ export function ProductForm({
                   </div>
                   <AIWriteButton
                     getValue={() => googleTitle || name}
-                    onResult={(value) => setGoogleTitle(value.slice(0, 150))}
+                    onResult={(value) => setGoogleTitle(rememberAiOutput("google_title", value.slice(0, 150)))}
                     fieldRole="google_title"
                     targetLocale={contentLanguage}
                     sourceLocale="auto"
@@ -1140,7 +1157,7 @@ export function ProductForm({
                   </div>
                   <AIWriteButton
                     getValue={() => productDescriptionAiSource(googleDescription)}
-                    onResult={(value) => setGoogleDescription(value.slice(0, 5000))}
+                    onResult={(value) => setGoogleDescription(rememberAiOutput("google_description", value.slice(0, 5000)))}
                     fieldRole="google_description"
                     targetLocale={contentLanguage}
                     sourceLocale="auto"

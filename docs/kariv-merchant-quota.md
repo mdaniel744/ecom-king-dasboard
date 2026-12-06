@@ -17,6 +17,16 @@ https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/googl
 
 ## Which watches appear
 
+Check **Market → XML Feed URLs → Check German feed readiness** to see the current selection and open a watch that needs correction. Active watches with missing color, age group, or gender and watches whose dealer cannot take payment are excluded from the German feed. Enter the confirmed values in the product editor. A recorded dial color is accepted. Invalid GTINs and suspected generated MPNs are omitted and flagged for review. The watch can still be submitted with its other verified identifiers.
+
+Install the storefront migration providing `kariv_checkout_ready_dealers(uuid)` on the shared catalog before deploying this version of ECOM. If checkout readiness cannot be read, the XML endpoint returns a retryable HTTP 503. Review the projected offer count and correct exclusions before requesting Google's next fetch.
+
+Kariv uses a **standard** Merchant Center account and combines watches sold by independent dealers in its scheduled German feed. Google’s marketplace rules require the receiving account structure to represent the sellers. This remains an account-level eligibility issue even for products that pass ECOM’s feed checks. [Google’s marketplace account guidance](https://support.google.com/merchants/answer/15108683)
+
+The ECOM server defaults `KARIV_GMC_ACCOUNT_MODE` to `standard`. This continues the scheduled file with the existing dealer scope and omits `external_seller_id`. The older `unconfirmed` setting is an alias for `standard`. Offer IDs always use the original watch UUID.
+
+Use `single-seller` **only if the receiving Merchant Center account has been confirmed to represent the specified dealer**. Set `KARIV_GMC_SINGLE_SELLER_ID` to that dealer's exact catalog assignment. Filtering by dealer leaves the dealer as the seller of record. Use `multi-seller` only for a Google-confirmed multi-seller account. That option emits a fixed public ID for each approved dealer. Confirm any preexisting dealer ID mapping with Google before enabling it.
+
 | Field | Kariv rule |
 | --- | --- |
 | Identity | Each eligible watch contributes one offer. Its `g:id` is the original Supabase product UUID and survives title, SKU, slug and stock edits. |

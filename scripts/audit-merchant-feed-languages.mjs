@@ -2,12 +2,14 @@
 import { existsSync } from "node:fs";
 import { SaxesParser } from "saxes";
 import { KARIV_GLAMOUR_STORE_ID } from "../lib/tenant-ids.js";
+import { isValidMerchantGtin } from "../lib/kariv-watch-identifiers.js";
 
 const storeId = KARIV_GLAMOUR_STORE_ID;
 const base = process.argv.find((arg) => arg.startsWith("--base="))?.slice(7) || "https://mycontainergmbh.com";
 const details = process.argv.includes("--details");
 const googleNamespace = "http://base.google.com/ns/1.0";
-const googleFields = new Set(["id", "title", "description", "link", "price", "availability", "canonical_link"]);
+const googleFields = new Set(["id", "title", "description", "link", "price", "availability", "canonical_link",
+  "color", "gender", "age_group", "gtin", "mpn", "identifier_exists", "external_seller_id"]);
 
 function inspectXml(xml) {
   const parser = new SaxesParser({ xmlns: true });
@@ -72,6 +74,10 @@ function inspectXml(xml) {
       }
       if (!/^\d+\.\d{2} EUR$/.test(item.price) || !(parseFloat(item.price) > 0)) errors.push(label + " has an invalid EUR price");
       if (item.availability !== "in_stock") errors.push(label + " is not in stock");
+      if (!item.color?.trim() || !["male","female","unisex"].includes(item.gender)
+        || !["newborn","infant","toddler","kids","adult"].includes(item.age_group)) errors.push(label + " lacks required watch attributes");
+      if (item.gtin !== undefined && !isValidMerchantGtin(item.gtin)) errors.push(label + " has an invalid GTIN");
+      if (item.external_seller_id !== undefined && !/^[A-Za-z0-9.~_-]{1,50}$/.test(item.external_seller_id)) errors.push(label + " has an invalid seller ID");
       if (id) offers.set(id, item);
       item = null;
     }
@@ -119,15 +125,13 @@ async function auditPublic() {
 // Optional database comparison. The normal deployment smoke check needs only the public URL.
 async function auditInventory(offers) {
   if (existsSync(".env.local")) process.loadEnvFile(".env.local");
-  const [{ createClient }, { selectKarivOffers }, { loadKarivInventory }, { karivProductUrl }] = await Promise.all([
-    import("@supabase/supabase-js"), import("../lib/kariv-merchant-offers.ts"),
-    import("../lib/kariv-public-inventory.ts"), import("../lib/kariv-product-url.ts"),
+  const [{ createClient }, { loadKarivFeedInventory }, { karivProductUrl }] = await Promise.all([
+    import("@supabase/supabase-js"), import("../lib/kariv-feed-inventory.ts"), import("../lib/kariv-product-url.ts"),
   ]);
   const client = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { products, translations, dealers, brands } = await loadKarivInventory(client, storeId);
-  const { offers: expected, skipped } = selectKarivOffers(products, translations, dealers, brands);
+  const { products, offers: expected, skipped } = await loadKarivFeedInventory(client, storeId);
   const normalize = (value) => value.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "").replace(/\s+/g, " ").trim();
   const mismatches = [];
   for (const [id, item] of offers ?? []) {
@@ -136,7 +140,11 @@ async function auditInventory(offers) {
     const { product, text } = offer;
     if (product.price.toFixed(2) + " EUR" !== item.price || item.link !== karivProductUrl(product, text.slug) ||
         normalize(text.name) !== normalize(item.title ?? "") || normalize(text.description) !== normalize(item.description ?? "") ||
-        text.generatedTitle !== Boolean(item.titleSource) || text.generatedDescription !== Boolean(item.descriptionSource)) mismatches.push(id);
+        text.generatedTitle !== Boolean(item.titleSource) || text.generatedDescription !== Boolean(item.descriptionSource) ||
+        (item.external_seller_id ?? null) !== offer.externalSellerId || (item.gtin ?? null) !== offer.identifiers.gtin ||
+        (item.mpn ?? null) !== offer.identifiers.mpn || (item.identifier_exists ?? null) !== offer.identifiers.identifierExists ||
+        item.gender !== offer.apparel.gender || item.age_group !== offer.apparel.age_group ||
+        item.color !== offer.apparel.color.split("/").map(value => value.trim()).join("/")) mismatches.push(id);
   }
   const absent = offers ? [...expected.keys()].filter((id) => !offers.has(id)) : [];
   console.log(JSON.stringify({ scannedActive: products.length, exclusions: skipped, expectedOffers: expected.size,

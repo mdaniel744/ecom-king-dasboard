@@ -12,6 +12,7 @@ const link = "https://24kariv.com/product/meine-uhr";
 const item = '<item><m:id>watch&amp;band</m:id><m:title>A &amp; B</m:title>' +
   '<m:description><![CDATA[Armbanduhr mit <item><m:id>watch&band</m:id></item>]]></m:description>' +
   '<m:price>100.00 EUR</m:price><m:availability>in_stock</m:availability>' +
+  '<m:color>Blau</m:color><m:gender>unisex</m:gender><m:age_group>adult</m:age_group>' +
   '<m:link>' + link + '</m:link><m:canonical_link>' + link + '</m:canonical_link></item>';
 const feed = (items) => '<rss xmlns:m="http://base.google.com/ns/1.0"><channel><language>de</language>' + items + '</channel></rss>';
 
@@ -43,6 +44,8 @@ test("public verifier parses real XML and fails invalid offers and additional co
 
   for (const [badXml, diagnostic] of [
     [feed(item + item), /duplicate g:id/],
+    [feed(item.replace("<m:age_group>adult</m:age_group>", "")), /required watch attributes/],
+    [feed(item.replace("<m:color>", "<m:gtin>wrong</m:gtin><m:color>")), /invalid GTIN/],
     [feed(structuredItem.replace(markedTitle, markedTitle + "<m:title>A</m:title>")), /duplicate title/],
     [feed(structuredItem.replace("trained_algorithmic_media", "wrong")), /invalid title digital source/],
     [feed(item.replace("<m:id>watch&amp;band</m:id>", "<id>wrong namespace</id>")), /missing or duplicate g:id/],
