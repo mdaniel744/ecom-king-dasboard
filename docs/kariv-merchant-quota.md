@@ -17,9 +17,13 @@ https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/googl
 
 ## Which watches appear
 
-Check **Market → XML Feed URLs → Check German feed readiness** to see the current selection and open a watch that needs correction. Active watches with missing color, age group, or gender and watches without an available Kariv escrow checkout are excluded from the German feed. Enter the confirmed values in the product editor. A recorded dial color is accepted. Invalid GTINs and suspected generated MPNs are omitted and flagged for review. The watch can still be submitted with its other verified identifiers.
+Check **Market → XML Feed URLs → Check German feed readiness** to see the current selection. New offers require confirmed color, age group, gender and available Kariv escrow checkout. A recorded dial color is accepted. Invalid GTINs and suspected generated MPNs are omitted and flagged for review.
 
-Install the storefront migration providing `kariv_escrow_checkout_ready_dealers(uuid)` on the shared catalog before deploying this version of ECOM. The production `npm run build` verifies the migration and computes the proposed German offer count. If the release would replace a populated feed with zero qualifying offers from the current dealers, the build stops before Next.js runs. Review the verified Kariv escrow recipient, dealer approval and missing product attributes, then build again. The deployed XML endpoint returns a retryable HTTP 503 if checkout readiness cannot be read.
+The shared `npm run build` does not call Kariv's database or feed audit. The 352 public offer IDs in `lib/kariv-published-offer-ids.mjs` identify the listings already in the German feed at cutover. For those IDs only, missing apparel data or an unconfigured escrow account does not withdraw the offer. Missing attributes are not fabricated. All other checks below still run on every fetch: price edits are live and sold, unpublished or unapproved inventory is withdrawn. This list grants no checkout or payment permission. Do not add new product IDs to it.
+
+When another watch qualifies for consideration, the feed checks its dealer using `kariv_escrow_checkout_ready_dealers(uuid)`. A successful empty response excludes new offers but keeps qualifying existing ones. A failed required lookup returns retryable HTTP 503, not a partial replacement feed. When no new offer needs checking, escrow is not queried.
+
+Before retiring the transition list, run `npm run check:kariv-escrow-rollout` with production credentials and demo mode disabled. This read-only check compares **each live offer ID** against escrow-only eligibility and fails if any would disappear. It neither changes publication nor blocks other tenants from deploying.
 
 Kariv uses a **standard** Merchant Center account and combines watches sold by independent dealers in its scheduled German feed. Google’s marketplace rules require the receiving account structure to represent the sellers. This remains an account-level eligibility issue even for products that pass ECOM’s feed checks. [Google’s marketplace account guidance](https://support.google.com/merchants/answer/15108683)
 

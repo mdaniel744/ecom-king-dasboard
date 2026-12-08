@@ -499,6 +499,33 @@ test("complete snapshots withdraw all previous offers when German copy or eligib
   assert.doesNotMatch(await empty.text(), /<item>/);
 });
 
+test("published IDs survive unconfigured escrow, but still track prices, stock and seller approval", async () => {
+  const held = "002c9afd-a71f-482f-a160-5c9e91a9d2e8";
+  const { db, request, reads } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, {readyDealers:[]});
+  const { data: watch } = await db.from("products").select().eq("id", "watch").single();
+  await db.from("products").insert({...watch, id:held, slug:"bestehende-uhr", source_locale:"de", name:"Bestehende Uhr",
+    description:"Diese mechanische Uhr hat ein blaues Zifferblatt und ein originales Stahlarmband.", attributes:{}});
+  const xml = async () => {
+    const res = await request();
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("X-Kariv-Feed-Policy"), "preserve-published-v1");
+    return res.text();
+  };
+  const mixed = await xml();
+  assert.ok(mixed.includes(held) && !mixed.includes("<g:id>watch</g:id>"));
+  assert.ok(reads.includes("kariv_escrow_checkout_ready_dealers")); // new watch was checked
+  await db.from("products").update({status:"draft"}).eq("id","watch");
+  reads.length = 0;
+  await db.from("products").update({price:120}).eq("id",held);
+  assert.match(await xml(), /120\.00 EUR/);
+  assert.ok(!reads.includes("kariv_escrow_checkout_ready_dealers")); // existing feed needs no escrow
+  await db.from("products").update({stock_quantity:0}).eq("id",held);
+  assert.doesNotMatch(await xml(), /<item>/);
+  await db.from("products").update({stock_quantity:1}).eq("id",held);
+  await db.from("dealer_applications").update({status:"rejected"}).eq("id","dealer-approval");
+  assert.doesNotMatch(await xml(), /<item>/);
+});
+
 test("other stores keep source and translated XML URLs", async () => {
   const { request } = await fixture(otherId);
   const original = await request("");

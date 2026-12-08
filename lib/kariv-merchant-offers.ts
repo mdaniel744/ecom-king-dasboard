@@ -104,6 +104,7 @@ export function selectKarivOffers(
   brands: Map<string, string>,
   checkoutDealers: ReadonlySet<string>,
   account: ReturnType<typeof karivFeedAccount>,
+  preserve: (id: string) => boolean,
 ) {
   const { listings, skipped } = selectKarivPublicListings(products, rows, dealers, brands);
   const offers = new Map<string, Offer>();
@@ -119,13 +120,15 @@ export function selectKarivOffers(
     const apparel = watchApparel(product.attributes);
     const identifiers = getKarivMerchantIdentifiers(product, listing.brand);
     const missing: string[] = (["color", "gender", "age_group"] as const).filter(field => !apparel[field]);
-    if (!checkoutDealers.has(listing.dealerId)) missing.push("checkout_unavailable");
+    const preserved = preserve(product.id);
+    if (!preserved && !checkoutDealers.has(listing.dealerId)) missing.push("checkout_unavailable");
     const warnings: string[] = [];
     if (product.gtin && !isValidMerchantGtin(product.gtin)) warnings.push("invalid_gtin");
     if (typeof product.mpn === "string" && product.mpn.trim() && identifiers.mpn !== product.mpn.trim()) warnings.push("verify_mpn");
     if (identifiers.identifierExists === null) warnings.push("verify_identifiers");
-    if (missing.length || warnings.length) corrections.push({ id: product.id, title: publication.title, fields: [...missing, ...warnings], excluded: !!missing.length });
-    if (missing.length) { countSkip(skipped, missing[0]); continue; }
+    const excluded = missing.length > 0 && !preserved;
+    if (missing.length || warnings.length) corrections.push({ id: product.id, title: publication.title, fields: [...missing, ...warnings], excluded });
+    if (excluded) { countSkip(skipped, missing[0]); continue; }
 
     // Explicit German Merchant overrides may differ from the display copy. A
     // stale translated override cannot resurrect a field cleared by the editor.

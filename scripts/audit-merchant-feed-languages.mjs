@@ -1,8 +1,9 @@
-// node scripts/audit-merchant-feed-languages.mjs [--base=https://...] [--verify] [--inventory] [--details]
-import { existsSync } from "node:fs";
+// node scripts/audit-merchant-feed-languages.mjs [--base=https://...] [--verify] [--inventory] [--escrow-rollout] [--details]
+import nextEnv from "@next/env";
 import { SaxesParser } from "saxes";
 import { KARIV_GLAMOUR_STORE_ID } from "../lib/tenant-ids.js";
 import { isValidMerchantGtin } from "../lib/kariv-watch-identifiers.js";
+import { wasPublishedKarivOffer } from "../lib/kariv-published-offer-ids.mjs";
 
 const storeId = KARIV_GLAMOUR_STORE_ID;
 const base = process.argv.find((arg) => arg.startsWith("--base="))?.slice(7) || "https://mycontainergmbh.com";
@@ -74,8 +75,12 @@ function inspectXml(xml) {
       }
       if (!/^\d+\.\d{2} EUR$/.test(item.price) || !(parseFloat(item.price) > 0)) errors.push(label + " has an invalid EUR price");
       if (item.availability !== "in_stock") errors.push(label + " is not in stock");
-      if (!item.color?.trim() || !["male","female","unisex"].includes(item.gender)
-        || !["newborn","infant","toddler","kids","adult"].includes(item.age_group)) errors.push(label + " lacks required watch attributes");
+      const preserved = wasPublishedKarivOffer(id);
+      if ((!preserved || item.color !== undefined) && !item.color?.trim() ||
+          (!preserved || item.gender !== undefined) && !["male","female","unisex"].includes(item.gender) ||
+          (!preserved || item.age_group !== undefined) && !["newborn","infant","toddler","kids","adult"].includes(item.age_group)) {
+        errors.push(label + " lacks required watch attributes");
+      }
       if (item.gtin !== undefined && !isValidMerchantGtin(item.gtin)) errors.push(label + " has an invalid GTIN");
       if (item.external_seller_id !== undefined && !/^[A-Za-z0-9.~_-]{1,50}$/.test(item.external_seller_id)) errors.push(label + " has an invalid seller ID");
       if (id) offers.set(id, item);
@@ -134,37 +139,35 @@ async function inventoryTools() {
   return { client, loadKarivFeedInventory, karivProductUrl };
 }
 
-// The live XML route remains free to withdraw legitimately unavailable products.
-// Stop only the build that would switch an existing populated feed to zero.
+// Operator-only preview of retiring the transition list. Never part of the dashboard build.
 async function checkProductionRollout() {
-  const { default: nextEnv } = await import("@next/env");
   nextEnv.loadEnvConfig(process.cwd(), false);
   const project = process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (process.env.LOCAL_DEMO_MODE === "true" || !URL.canParse(project) ||
-      new URL(project).hostname !== "wizrktgdocaemfkzlkxp.supabase.co") return;
+      new URL(project).origin !== "https://wizrktgdocaemfkzlkxp.supabase.co") {
+    throw new Error("Escrow rollout check requires the production Kariv project with LOCAL_DEMO_MODE disabled.");
+  }
 
   const { client, loadKarivFeedInventory } = await inventoryTools();
   const probe = await client.rpc("kariv_escrow_checkout_ready_dealers", { p_store_id: storeId }).select("dealer_user_id").limit(1);
   if (probe.error || !Array.isArray(probe.data)) {
-    throw new Error("Kariv build stopped. Check the production Supabase connection and install the Kariv guest escrow checkout migration before deployment.");
+    throw new Error("Cannot verify escrow checkout. Check the connection and install the Kariv guest escrow checkout migration if it is missing.");
   }
-  const { products, offers, dealers } = await loadKarivFeedInventory(client, storeId);
+  const { products, offers } = await loadKarivFeedInventory(client, storeId, "escrow-preview");
   console.log(JSON.stringify({ event: "kariv_gmc_rollout_check", active: products.length, projectedOffers: offers.size }));
-  if (offers.size || !dealers.size) return;
   const feed = new URL("/api/feeds/" + storeId + "/google.xml?market=DE&locale=de", base);
   const response = await fetch(feed, { redirect: "error", signal: AbortSignal.timeout(75000) });
   if (!response.ok || !/^(?:application\/(?:rss\+)?xml|text\/xml)(?:;|$)/i.test(response.headers.get("content-type") || "")) {
-    throw new Error("Kariv build stopped. The current German XML feed could not be verified.");
+    throw new Error("The current German XML feed could not be verified.");
   }
   const live = inspectXml(await response.text());
-  if (!live.germanChannel) throw new Error("Kariv build stopped. The current source did not return the German RSS channel.");
-  if (live.itemCount) {
-    throw new Error(`Kariv build stopped. The current German feed has ${live.itemCount} offers and this release would publish zero. Review Kariv escrow bank configuration and dealer approval and product exclusions before deployment.`);
-  }
+  if (!live.germanChannel || live.itemCount !== live.offers.size) throw new Error("Expected a German RSS channel with distinct offer IDs.");
+  const removed = [...live.offers.keys()].filter(id => !offers.has(id));
+  if (removed.length) throw new Error(`Escrow cutover would remove ${removed.length} of ${live.itemCount} live offers. The published feed has not been changed.`);
 }
 
 async function auditInventory(offers) {
-  if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+  nextEnv.loadEnvConfig(process.cwd(), false);
   const { client, loadKarivFeedInventory, karivProductUrl } = await inventoryTools();
   const { products, offers: expected, skipped } = await loadKarivFeedInventory(client, storeId);
   const normalize = (value) => value.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "").replace(/\s+/g, " ").trim();
@@ -178,8 +181,8 @@ async function auditInventory(offers) {
         text.generatedTitle !== Boolean(item.titleSource) || text.generatedDescription !== Boolean(item.descriptionSource) ||
         (item.external_seller_id ?? null) !== offer.externalSellerId || (item.gtin ?? null) !== offer.identifiers.gtin ||
         (item.mpn ?? null) !== offer.identifiers.mpn || (item.identifier_exists ?? null) !== offer.identifiers.identifierExists ||
-        item.gender !== offer.apparel.gender || item.age_group !== offer.apparel.age_group ||
-        item.color !== offer.apparel.color.split("/").map(value => value.trim()).join("/")) mismatches.push(id);
+        (item.gender ?? "") !== offer.apparel.gender || (item.age_group ?? "") !== offer.apparel.age_group ||
+        (item.color ?? "") !== offer.apparel.color.split("/").map(value => value.trim()).join("/")) mismatches.push(id);
   }
   const absent = offers ? [...expected.keys()].filter((id) => !offers.has(id)) : [];
   console.log(JSON.stringify({ scannedActive: products.length, exclusions: skipped, expectedOffers: expected.size,
@@ -189,7 +192,7 @@ async function auditInventory(offers) {
 }
 
 try {
-  if (process.argv.includes("--prebuild")) {
+  if (process.argv.includes("--escrow-rollout") || process.argv.includes("--prebuild")) {
     await checkProductionRollout();
   } else {
     const { verified, canonicalOffers } = await auditPublic();

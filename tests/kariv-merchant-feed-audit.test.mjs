@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 
 const run = promisify(execFile);
 const script = fileURLToPath(new URL("../scripts/audit-merchant-feed-languages.mjs", import.meta.url));
@@ -65,7 +66,13 @@ test("public verifier parses real XML and fails invalid offers and additional co
   await assert.rejects(run(process.execPath, args), { code: 1 });
 });
 
-test("production build protects a populated German feed and permits sold-out inventory", async (t) => {
+test("the shared build is independent of Kariv's optional escrow cutover check", () => {
+  const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
+  assert.equal(scripts.build, "next build --webpack");
+  assert.equal(scripts.prebuild, undefined);
+});
+
+test("escrow cutover preview reports lost offers without blocking a dashboard release", async (t) => {
   const project = "https://wizrktgdocaemfkzlkxp.supabase.co";
   const store = "7efd71bc-0287-4f40-8a2f-1de330c49522";
   let rpcInstalled = false;
@@ -103,20 +110,21 @@ test("production build protects a populated German feed and permits sold-out inv
     if (url.origin === ${JSON.stringify(local)}) return raw(input, options);
     throw new Error("Unexpected network request");
   };`;
-  const args = ["--import", "data:text/javascript," + encodeURIComponent(redirect), script, "--prebuild", "--base=" + local];
+  const args = ["--import", "data:text/javascript," + encodeURIComponent(redirect), script, "--escrow-rollout", "--base=" + local];
   const verify = (url) => run(process.execPath, args, { env: {
     ...process.env, NEXT_PUBLIC_SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: "fixture-only", LOCAL_DEMO_MODE: "false",
   } });
-  await verify(local);
+  await assert.rejects(verify(local), (error) => /requires the production Kariv project/.test(error.stderr));
   await assert.rejects(verify(project), (error) => error.code === 1 && /install the Kariv guest escrow checkout migration/.test(error.stderr));
   assert.equal(feedRequests, 0);
   rpcInstalled = true;
-  await assert.rejects(verify(project), (error) => error.code === 1 && /1 offers.*publish zero/.test(error.stderr));
+  await assert.rejects(verify(project), (error) => error.code === 1 && /remove 1 of 1 live offers/.test(error.stderr));
   published = feed("");
   await verify(project);
   published = "<html>wrong source</html>";
   await assert.rejects(verify(project), (error) => error.code === 1 && /German RSS channel/.test(error.stderr));
   stock = false;
+  published = feed("");
   await verify(project);
-  assert.equal(feedRequests, 3);
+  assert.equal(feedRequests, 4);
 });

@@ -2,10 +2,22 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { karivFeedAccount } from "./kariv-feed-account.ts";
 import { loadKarivInventory } from "./kariv-public-inventory.ts";
 import { selectKarivOffers } from "./kariv-merchant-offers.ts";
+import { wasPublishedKarivOffer } from "./kariv-published-offer-ids.mjs";
 
-export async function loadKarivFeedInventory(client: SupabaseClient, storeId: string) {
+export async function loadKarivFeedInventory(client: SupabaseClient, storeId: string, policy: "published" | "escrow-preview" = "published") {
   const account = karivFeedAccount();
   const inventory = await loadKarivInventory(client, storeId);
+  const preserve = policy === "published" ? wasPublishedKarivOffer : () => false;
+  const select = (ready: ReadonlySet<string>) => selectKarivOffers(inventory.products, inventory.translations,
+    inventory.dealers, inventory.brands, ready, account, preserve);
+  // If no new offer could qualify, the published feed doesn't depend on the escrow RPC at all.
+  // Always generate from today's inventory: a preserved ID is not a cached price or permission to sell.
+  if (policy === "published") {
+    const candidates = select(new Set(inventory.dealers.keys()));
+    if (![...candidates.offers.keys()].some(id => !preserve(id))) {
+      return { ...inventory, ...candidates, account };
+    }
+  }
   const checkoutDealers = new Set<string>();
   if (inventory.dealers.size) {
     let after: string | null = null;
@@ -24,6 +36,6 @@ export async function loadKarivFeedInventory(client: SupabaseClient, storeId: st
       after = page.data[page.data.length - 1].dealer_user_id;
     }
   }
-  const selected = selectKarivOffers(inventory.products, inventory.translations, inventory.dealers, inventory.brands, checkoutDealers, account);
+  const selected = select(checkoutDealers);
   return { ...inventory, ...selected, account };
 }
