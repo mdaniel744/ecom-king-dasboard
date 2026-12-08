@@ -76,7 +76,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
     "@/lib/kariv-gmc-guard": { karivGmcQuotaThreshold: () => guard.karivGmcQuotaThreshold(options.threshold) },
     "@/lib/kariv-feed-inventory": feedInventory,
     "@/lib/supabase-admin": { supabaseAdmin: { rpc(fn, args) {
-      assert.equal(fn, "kariv_checkout_ready_dealers");
+      assert.equal(fn, "kariv_escrow_checkout_ready_dealers");
       assert.equal(args.p_store_id, KARIV_GLAMOUR_STORE_ID);
       reads.push(fn);
       let after;
@@ -432,7 +432,7 @@ test("the XML quota is inclusive, and an excess fails the whole fetch", async ()
 });
 
 test("catalog and translation outages return retryable errors, never a successful partial feed", async () => {
-  for (const table of ["products", "translations", "categories", "dealer_applications", "brands", "kariv_checkout_ready_dealers"]) {
+  for (const table of ["products", "translations", "categories", "dealer_applications", "brands", "kariv_escrow_checkout_ready_dealers"]) {
     const { request } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, { fail: table });
     const response = await request();
     assert.equal(response.status, 503);

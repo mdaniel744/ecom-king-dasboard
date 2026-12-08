@@ -144,9 +144,9 @@ async function checkProductionRollout() {
       new URL(project).hostname !== "wizrktgdocaemfkzlkxp.supabase.co") return;
 
   const { client, loadKarivFeedInventory } = await inventoryTools();
-  const probe = await client.rpc("kariv_checkout_ready_dealers", { p_store_id: storeId }).select("dealer_user_id").limit(1);
+  const probe = await client.rpc("kariv_escrow_checkout_ready_dealers", { p_store_id: storeId }).select("dealer_user_id").limit(1);
   if (probe.error || !Array.isArray(probe.data)) {
-    throw new Error("Kariv build stopped. Check the production Supabase connection and install the dealer checkout migration before deployment.");
+    throw new Error("Kariv build stopped. Check the production Supabase connection and install the Kariv guest escrow checkout migration before deployment.");
   }
   const { products, offers, dealers } = await loadKarivFeedInventory(client, storeId);
   console.log(JSON.stringify({ event: "kariv_gmc_rollout_check", active: products.length, projectedOffers: offers.size }));
@@ -159,7 +159,7 @@ async function checkProductionRollout() {
   const live = inspectXml(await response.text());
   if (!live.germanChannel) throw new Error("Kariv build stopped. The current source did not return the German RSS channel.");
   if (live.itemCount) {
-    throw new Error(`Kariv build stopped. The current German feed has ${live.itemCount} offers and this release would publish zero. Review dealer payment readiness and product exclusions before deployment.`);
+    throw new Error(`Kariv build stopped. The current German feed has ${live.itemCount} offers and this release would publish zero. Review Kariv escrow bank configuration and dealer approval and product exclusions before deployment.`);
   }
 }
 

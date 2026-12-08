@@ -8,7 +8,7 @@ import Link from "next/link";
 
 const correctionLabels: Record<string, string> = {
   color: "Enter the watch or dial color", age_group: "Confirm the age group", gender: "Confirm the intended gender",
-  checkout_unavailable: "Verify dealer payment and checkout availability", invalid_gtin: "Verify the manufacturer's GTIN",
+  checkout_unavailable: "Verify the Kariv escrow bank account and dealer approval", invalid_gtin: "Verify the manufacturer's GTIN",
   verify_mpn: "Verify the manufacturer's part number", verify_identifiers: "Check manufacturer identifiers",
 };
 
