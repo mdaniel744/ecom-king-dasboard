@@ -95,7 +95,7 @@ async function readKarivPrices(storeId: string, options: z.infer<typeof querySch
     if (typeof product.price !== "number" || !Number.isFinite(product.price) || product.price <= 0) continue;
     const slug = decodeURIComponent(new URL(canonical).pathname.slice("/product/".length));
     if (ids ? !ids.has(product.id) : slugs && !slugs.has(slug) && !slugs.has(product.slug)) continue;
-    priced.push({ ...product, slug, currency: product.currency?.trim().toUpperCase() || "EUR",
+    priced.push({ ...product, slug, currency: product.currency?.trim().toUpperCase() || "",
       sale_price: product.sale_price != null && product.sale_price > 0 && product.sale_price < product.price ? product.sale_price : null });
   }
   priced.sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "") || a.id.localeCompare(b.id));
@@ -249,10 +249,24 @@ export async function GET(
     const converter = await createMarketPriceConverter(
       market,
       store,
-      products.map((product) => product.currency)
+      kariv ? ["EUR"] : products.map((product) => product.currency)
     );
 
     const convertedProducts = products.map((product) => {
+      const listing = {
+        id: product.id,
+        slug: product.slug,
+        updatedAt: product.updated_at,
+        sourcePrice: {
+          price: product.price,
+          salePrice: product.sale_price,
+          currency: kariv ? product.currency || null : product.currency,
+        },
+      };
+      if (kariv && product.currency !== "EUR") {
+        return { ...listing, marketPrice: null, priceIssue: "eur_price_required" };
+      }
+
       const regular = converter.convert(product.price!, product.currency);
       const sale =
         product.sale_price != null
@@ -260,14 +274,7 @@ export async function GET(
           : null;
 
       return {
-        id: product.id,
-        slug: product.slug,
-        updatedAt: product.updated_at,
-        sourcePrice: {
-          price: product.price,
-          salePrice: product.sale_price,
-          currency: product.currency,
-        },
+        ...listing,
         marketPrice: {
           price: regular.amount,
           salePrice: sale?.amount ?? null,

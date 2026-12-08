@@ -110,7 +110,7 @@ export function selectKarivOffers(
   const corrections: { id: string; title: string; fields: string[]; excluded: boolean }[] = [];
   for (const { product, de, sourceLocale, listing, publication, generated } of listings.values()) {
     if (!isKarivEligible(product)) { countSkip(skipped, "unavailable"); continue; }
-    if ((product.currency || "EUR").trim().toUpperCase() !== "EUR") { countSkip(skipped, "non_eur"); continue; }
+    if (product.currency?.trim().toUpperCase() !== "EUR") { countSkip(skipped, "non_eur"); continue; }
     if (typeof product.price !== "number" || !Number.isFinite(product.price) || Number(product.price.toFixed(2)) <= 0) {
       countSkip(skipped, "missing_price"); continue;
     }

@@ -12,6 +12,7 @@ import {
   GoogleMerchantConfigError,
   GoogleMerchantValidationError,
 } from "@/lib/google-merchant";
+import { KARIV_EUR_LISTING_MESSAGE, karivListingPriceError } from "@/lib/kariv-listing-pricing.mjs";
 import { checkProductForMerchant, hasBlockingIssues } from "@/lib/merchant-rules";
 import { validate, validateId, ValidationError } from "@/lib/validation";
 import { merchantApparelIssues, updateMerchantApparel, type MerchantApparelField } from "@/lib/merchant-apparel";
@@ -101,7 +102,7 @@ function parseProductMedia(formData: FormData) {
     .filter((item) => item.url);
 }
 
-async function buildProductPayload(formData: FormData, storeId: string) {
+async function buildProductPayload(formData: FormData, storeId: string, defaultCurrency = "USD") {
   const name = (formData.get("name") as string)?.trim() ?? "";
   const rawSlug = (formData.get("slug") as string)?.trim();
   const referenceNumber = (formData.get("reference_number") as string)?.trim() || null;
@@ -141,7 +142,7 @@ async function buildProductPayload(formData: FormData, storeId: string) {
     meta_description: (formData.get("meta_description") as string)?.trim() || null,
     price: priceRaw ? Number(priceRaw) : null,
     sale_price: salePriceRaw ? Number(salePriceRaw) : null,
-    currency: (formData.get("currency") as string) || "USD",
+    currency: (formData.get("currency") as string) || defaultCurrency,
     sku: (formData.get("sku") as string) || null,
     stock_quantity: Number(formData.get("stock_quantity") || 0),
     status: (formData.get("status") as ProductStatus) || "draft",
@@ -180,7 +181,13 @@ function productSaveError(err: unknown): ActionResult<never> {
 export async function createProduct(formData: FormData): Promise<ActionResult> {
   try {
     const store = await getCurrentStore();
-    const rawPayload = await buildProductPayload(formData, store.id);
+    const kariv = isKarivMerchantStore(store);
+    const rawPayload = await buildProductPayload(formData, store.id, kariv ? "EUR" : "USD");
+    if (kariv) {
+      rawPayload.currency = rawPayload.currency.toUpperCase();
+      const issue = karivListingPriceError(rawPayload);
+      if (issue) throw new ValidationError(issue, { currency: issue });
+    }
     const prepared = await prepareProductContentForSave({
       store,
       declaredLocale: formData.get("content_language") as string | null,
@@ -217,7 +224,25 @@ export async function updateProduct(productId: string, formData: FormData): Prom
   try {
     productId = validateId(productId);
     const store = await getCurrentStore();
-    const rawPayload = await buildProductPayload(formData, store.id);
+    const kariv = isKarivMerchantStore(store);
+    const { data: existingProduct, error: lookupError } = await supabaseAdmin
+      .from("products")
+      .select("currency, price, sale_price, status, family_id, name, short_description, description, meta_title, meta_description, badge, google_title, google_description")
+      .eq("id", productId)
+      .eq("store_id", store.id)
+      .maybeSingle();
+    if (kariv && (lookupError || !existingProduct)) {
+      throw lookupError ?? new Error("This listing could not be found in your store.");
+    }
+    const rawPayload = await buildProductPayload(formData, store.id, kariv ? existingProduct?.currency ?? "EUR" : "USD");
+    if (kariv && existingProduct) {
+      rawPayload.currency = rawPayload.currency.toUpperCase();
+      if (!formData.has("price")) rawPayload.price = existingProduct.price;
+      if (!formData.has("sale_price")) rawPayload.sale_price = existingProduct.sale_price;
+      if (!formData.has("status")) rawPayload.status = existingProduct.status;
+      const issue = karivListingPriceError(rawPayload, existingProduct);
+      if (issue) throw new ValidationError(issue, { currency: issue });
+    }
     const prepared = await prepareProductContentForSave({
       store,
       declaredLocale: formData.get("content_language") as string | null,
@@ -226,12 +251,6 @@ export async function updateProduct(productId: string, formData: FormData): Prom
       categoryPath: await buildMerchantProductType(store.id, rawPayload.category_id),
     });
     const payload = { ...rawPayload, ...prepared.primary };
-    const { data: existingProduct } = await supabaseAdmin
-      .from("products")
-      .select("family_id, name, short_description, description, meta_title, meta_description, badge, google_title, google_description")
-      .eq("id", productId)
-      .eq("store_id", store.id)
-      .maybeSingle();
 
     const { data: product, error } = await supabaseAdmin
       .from("products")
@@ -375,6 +394,15 @@ export async function manageCatalogProducts(input: BulkProductInput): Promise<Ac
     const { operation, productIds, familyId } = validate(bulkCatalogActionSchema, input);
     const store = await getCurrentStore();
     const products = supabaseAdmin.from("products");
+    if (operation === "active" && isKarivMerchantStore(store)) {
+      let selected = products.select("currency, status").eq("store_id", store.id).in("id", productIds);
+      if (familyId) selected = selected.eq("family_id", familyId);
+      const { data, error } = await selected;
+      if (error) throw error;
+      if (data?.some(row => row.status !== "active" && row.currency?.trim().toUpperCase() !== "EUR")) {
+        throw new ValidationError(KARIV_EUR_LISTING_MESSAGE, { currency: KARIV_EUR_LISTING_MESSAGE });
+      }
+    }
     const mutation = operation === "delete"
       ? products.delete({ count: "exact" })
       : products.update(operation === "active" ? { status: "active" } : {

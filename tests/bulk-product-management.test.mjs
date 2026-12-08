@@ -22,12 +22,14 @@ function load(path, dependencies = {}) {
   return module.exports;
 }
 
-function fixture(getCurrentStore = async () => ({ id: id(1) })) {
+const karivStoreId = "7efd71bc-0287-4f40-8a2f-1de330c49522";
+
+function fixture(getCurrentStore = async () => ({ id: id(1) }), storeId = id(1)) {
   const requests = [];
   const rows = [
-    { id: id(11), store_id: id(1), family_id: id(3), status: "draft" },
-    { id: id(12), store_id: id(1), family_id: id(3), status: "draft" },
-    { id: id(13), store_id: id(1), family_id: id(4), status: "draft" },
+    { id: id(11), store_id: storeId, family_id: id(3), status: "draft", currency: "EUR" },
+    { id: id(12), store_id: storeId, family_id: id(3), status: "draft", currency: "CZK" },
+    { id: id(13), store_id: storeId, family_id: id(4), status: "draft", currency: "CHF" },
     { id: id(14), store_id: id(2), family_id: id(3), status: "draft" },
   ];
   const db = createClient("https://db.example.test", "fixture", {
@@ -35,13 +37,14 @@ function fixture(getCurrentStore = async () => ({ id: id(1) })) {
     global: { fetch: async (url, init) => {
       const { pathname, searchParams } = new URL(url);
       assert.equal(pathname, "/rest/v1/products");
-      assert.match(new Headers(init.headers).get("Prefer"), /count=exact/);
+      if (init.method !== "GET") assert.match(new Headers(init.headers).get("Prefer"), /count=exact/);
       const store = searchParams.get("store_id");
       const family = searchParams.get("family_id");
       const ids = searchParams.get("id").slice(4, -1).split(",");
       const matching = rows.filter(row => ids.includes(row.id) && store === "eq." + row.store_id &&
         (!family || family === "eq." + row.family_id));
       requests.push({ method: init.method, ids });
+      if (init.method === "GET") return Response.json(matching.map(({ currency, status }) => ({ currency, status })));
       if (init.method === "DELETE") {
         for (const row of matching) rows.splice(rows.indexOf(row), 1);
       } else {
@@ -57,6 +60,8 @@ function fixture(getCurrentStore = async () => ({ id: id(1) })) {
   const validation = load("../lib/validation.ts");
   const { manageCatalogProducts } = load("../app/dashboard/products/actions.ts", {
     "@/lib/bulk-product-management": selection,
+    "@/lib/merchant-locales": { isKarivMerchantStore: store => store.id === karivStoreId },
+    "@/lib/kariv-listing-pricing.mjs": { KARIV_EUR_LISTING_MESSAGE: "New Kariv listings must use EUR." },
     "@/lib/validation": validation,
     "@/lib/action-result": load("../lib/action-result.ts", { "@/lib/validation": validation }),
     "@/lib/supabase-admin": { supabaseAdmin: db },
@@ -75,6 +80,19 @@ test("activation and drafting use exact selected IDs in the signed-in store", as
     assert.deepEqual(rows.map(row => row.status), [operation, "draft", operation, "draft"]);
   }
   assert.deepEqual(requests.map(item => item.ids), [[id(11), id(13), id(14)], [id(11), id(13), id(14)]]);
+});
+
+test("Kariv activation refuses a mixed batch without writing and leaves historic active watches untouched", async () => {
+  const { manageCatalogProducts, rows, requests } = fixture(async () => ({ id: karivStoreId }), karivStoreId);
+  const mixed = await manageCatalogProducts({ operation: "active", productIds: [id(11), id(12)] });
+  assert.equal(mixed.success, false);
+  assert.match(mixed.fieldErrors.currency, /EUR/);
+  assert.deepEqual(requests.map(request => request.method), ["GET"]);
+  assert.equal(rows[0].status, "draft");
+  rows[2].status = "active";
+  const allowed = await manageCatalogProducts({ operation: "active", productIds: [id(11), id(13)] });
+  assert.deepEqual(allowed, { success: true, data: { affectedProducts: 2 } });
+  assert.equal(rows[2].currency, "CHF");
 });
 
 test("deleting a selected variant protects siblings, unrelated families and other stores", async () => {

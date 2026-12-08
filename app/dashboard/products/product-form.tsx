@@ -102,7 +102,8 @@ export function ProductForm({
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [price, setPrice] = useState(product?.price?.toString() ?? "");
-  const [currency, setCurrency] = useState(product?.currency ?? defaultCurrency);
+  const [salePrice, setSalePrice] = useState(product?.sale_price?.toString() ?? "");
+  const [currency, setCurrency] = useState(kariv ? product?.currency?.trim().toUpperCase() || "EUR" : product?.currency ?? defaultCurrency);
   const [marketPricePreviews, setMarketPricePreviews] = useState<MarketPricePreview[]>([]);
   const [marketPriceError, setMarketPriceError] = useState<string | null>(null);
   const [isLoadingMarketPrices, setIsLoadingMarketPrices] = useState(false);
@@ -159,6 +160,11 @@ export function ProductForm({
   );
   const prioritizedCurrencyOptions = useMemo(() => {
     const optionsByCode = new Map(CURRENCY_OPTIONS.map((option) => [option.value, option]));
+    if (kariv) {
+      const historicalCode = product?.currency?.trim().toUpperCase();
+      const codes = historicalCode && historicalCode !== "EUR" ? ["EUR", historicalCode] : ["EUR"];
+      return codes.map(code => optionsByCode.get(code) ?? { value: code, label: code });
+    }
     const preferredCodes = [
       ...marketPricing.map((item) => item.currency.toUpperCase()),
       product?.currency?.toUpperCase(),
@@ -172,7 +178,7 @@ export function ProductForm({
       ),
       ...CURRENCY_OPTIONS.filter((option) => !uniquePreferredCodes.includes(option.value)),
     ];
-  }, [defaultCurrency, marketPricing, product?.currency]);
+  }, [defaultCurrency, marketPricing, product?.currency, kariv]);
   const shouldPreviewMarketPrices = marketPricing.some(
     (item) => item.currency !== currency || item.vatRate > 0
   );
@@ -680,10 +686,16 @@ export function ProductForm({
                     <Label htmlFor="currency">Currency</Label>
                     <FieldInfo
                       title="Currency"
-                      description="The base currency used when entering this product's price. New products automatically start with the first currency configured under Delivery Markets, so you normally do not need to search this list. Other selected market currencies are calculated automatically below using the latest available reference rate and that market's VAT."
+                      description={kariv ? "New watches are listed in EUR. For an existing watch in another currency, enter new EUR amounts before publishing it or changing its price." : "The base currency used when entering this product's price. New products automatically start with the first currency configured under Delivery Markets, so you normally do not need to search this list. Other selected market currencies are calculated automatically below using the latest available reference rate and that market's VAT."}
                     />
                   </div>
-                  <Select name="currency" value={currency} onValueChange={setCurrency}>
+                  <Select name="currency" value={currency} onValueChange={(newCurrency) => {
+                    if (kariv && product?.currency && product.currency.toUpperCase() !== "EUR" && newCurrency !== currency) {
+                      setPrice(newCurrency === "EUR" ? "" : product.price?.toString() ?? "");
+                      setSalePrice(newCurrency === "EUR" ? "" : product.sale_price?.toString() ?? "");
+                    }
+                    setCurrency(newCurrency);
+                  }}>
                     <SelectTrigger id="currency">
                       <SelectValue />
                     </SelectTrigger>
@@ -712,7 +724,8 @@ export function ProductForm({
                   name="sale_price"
                   type="number"
                   step="0.01"
-                  defaultValue={product?.sale_price ?? ""}
+                  value={salePrice}
+                  onChange={(event) => setSalePrice(event.target.value)}
                   placeholder="Leave blank if not on sale"
                 />
                 <FieldError name="sale_price" errors={fieldErrors} />

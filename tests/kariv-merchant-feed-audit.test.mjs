@@ -80,7 +80,7 @@ test("production build protects a populated German feed and permits sold-out inv
     }
     let data = [];
     const endpoint = url.pathname.split("/").pop();
-    if (endpoint === "kariv_checkout_ready_dealers" && !rpcInstalled) {
+    if (endpoint === "kariv_escrow_checkout_ready_dealers" && !rpcInstalled) {
       return res.writeHead(404, { "Content-Type": "application/json" }).end('{"code":"PGRST202","message":"missing RPC"}');
     }
     if (endpoint === "stores") data = { owner_user_id: "owner" };
@@ -108,7 +108,7 @@ test("production build protects a populated German feed and permits sold-out inv
     ...process.env, NEXT_PUBLIC_SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: "fixture-only", LOCAL_DEMO_MODE: "false",
   } });
   await verify(local);
-  await assert.rejects(verify(project), (error) => error.code === 1 && /install the dealer checkout migration/.test(error.stderr));
+  await assert.rejects(verify(project), (error) => error.code === 1 && /install the Kariv guest escrow checkout migration/.test(error.stderr));
   assert.equal(feedRequests, 0);
   rpcInstalled = true;
   await assert.rejects(verify(project), (error) => error.code === 1 && /1 offers.*publish zero/.test(error.stderr));

@@ -76,7 +76,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
     "@/lib/kariv-gmc-guard": { karivGmcQuotaThreshold: () => guard.karivGmcQuotaThreshold(options.threshold) },
     "@/lib/kariv-feed-inventory": feedInventory,
     "@/lib/supabase-admin": { supabaseAdmin: { rpc(fn, args) {
-      assert.equal(fn, "kariv_checkout_ready_dealers");
+      assert.equal(fn, "kariv_escrow_checkout_ready_dealers");
       assert.equal(args.p_store_id, KARIV_GLAMOUR_STORE_ID);
       reads.push(fn);
       let after;
@@ -108,14 +108,18 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
     return GET(new Request(`https://dashboard.example/api/feeds/${storeId}/google.xml${query}`), { params: Promise.resolve({ storeId }) });
   }
   async function prices(query = "") {
+    const marketPricing = loadModule("../lib/market-pricing.ts", {
+      ...imports, "@/lib/tenant-ids": { KARIV_GLAMOUR_STORE_ID }, "@/lib/cnb-rates": {},
+    });
     const { GET } = loadModule("../app/api/storefront/prices/[storeId]/route.ts", {
       ...imports, "@/lib/kariv-transactional-listings": transactions, "next/server": { NextResponse: Response },
       "@/lib/rate-limit": { checkRateLimit: () => true },
       "@/lib/market-pricing": {
-        CurrencyConversionError: class extends Error {},
-        createMarketPriceConverter: async () => ({ currency: "EUR", vatRate: 0, convert: (amount) => ({
-          amount, netAmount: amount, currency: "EUR", vatRate: 0, exchangeRate: 1, rateDate: null, rateSource: null,
-        }) }),
+        ...marketPricing,
+        createMarketPriceConverter(market, store, currencies) {
+          if (id === KARIV_GLAMOUR_STORE_ID) assert.deepEqual([...new Set(currencies)], ["EUR"]);
+          return marketPricing.createMarketPriceConverter(market, store, currencies);
+        },
       },
     });
     const req = new Request("https://dashboard.example/api/storefront/prices/" + id + query);
@@ -388,6 +392,48 @@ test("an ambiguous canonical is excluded even when the competing watch is out of
   assert.match(await (await request()).text(), /<g:id>watch<\/g:id>/);
 });
 
+test("only recorded EUR prices are payable or included in Kariv's German XML", async () => {
+  const { db, prices, request } = await fixture();
+  await db.from("stores").update({ vat_rates: { DE: 19 } }).eq("id", KARIV_GLAMOUR_STORE_ID);
+  for (const [currency, recorded] of [[null, null], ["", null], [" ", null], ["USD", "USD"], [" chf ", "CHF"]]) {
+    await db.from("products").update({ currency, sale_price: 75 }).eq("id", "watch");
+    const feed = await request("?market=DE&locale=de");
+    assert.equal(feed.status, 200);
+    assert.ok(!(await feed.text()).includes("<g:id>watch</g:id>"));
+    const response = await prices("?slugs=deutsche-uhr");
+    assert.equal(response.status, 200);
+    const { products, pagination } = await response.json();
+    assert.equal(pagination.total, 1);
+    assert.equal(products[0].id, "watch");
+    assert.deepEqual(products[0].sourcePrice, { price: 90, salePrice: 75, currency: recorded });
+    assert.equal(products[0].marketPrice, null);
+    assert.equal(products[0].priceIssue, "eur_price_required");
+  }
+  await db.from("products").update({ currency: " eur " }).eq("id", "watch");
+  const [watch] = (await (await prices()).json()).products;
+  assert.deepEqual(watch.sourcePrice, { price: 90, salePrice: 75, currency: "EUR" });
+  assert.equal(watch.marketPrice.price, 90);
+  assert.equal(watch.marketPrice.salePrice, 75);
+  assert.equal(watch.marketPrice.netPrice, 75.63);
+  assert.equal(watch.marketPrice.includesVat, true);
+  const xml = await (await request()).text();
+  assert.ok(xml.includes("<g:price>90.00 EUR</g:price>"));
+  assert.ok(xml.includes("<g:sale_price>75.00 EUR</g:sale_price>"));
+});
+
+test("other stores retain their configured checkout currency and net pricing", async () => {
+  const { db, prices } = await fixture(otherId, ["DE"]);
+  await db.from("stores").update({ market_currencies: { DE: "USD" }, vat_rates: { DE: 19 } }).eq("id", otherId);
+  await db.from("products").update({ currency: "USD" }).eq("id", "watch");
+  const response = await prices("?market=DE");
+  assert.equal(response.status, 200);
+  const [watch] = (await response.json()).products;
+  assert.equal(watch.sourcePrice.currency, "USD");
+  assert.equal(watch.marketPrice.currency, "USD");
+  assert.equal(watch.marketPrice.netPrice, 90);
+  assert.equal(watch.marketPrice.price, 107.1);
+});
+
 test("public prices paginate the unique German inventory and remove withdrawn watches immediately", async () => {
   const { db, prices } = await fixture();
   const { data: original } = await db.from("products").select().eq("id", "watch").single();
@@ -432,7 +478,7 @@ test("the XML quota is inclusive, and an excess fails the whole fetch", async ()
 });
 
 test("catalog and translation outages return retryable errors, never a successful partial feed", async () => {
-  for (const table of ["products", "translations", "categories", "dealer_applications", "brands", "kariv_checkout_ready_dealers"]) {
+  for (const table of ["products", "translations", "categories", "dealer_applications", "brands", "kariv_escrow_checkout_ready_dealers"]) {
     const { request } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, { fail: table });
     const response = await request();
     assert.equal(response.status, 503);

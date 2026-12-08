@@ -10,7 +10,7 @@ export async function loadKarivFeedInventory(client: SupabaseClient, storeId: st
   if (inventory.dealers.size) {
     let after: string | null = null;
     for (;;) {
-      const query = client.rpc("kariv_checkout_ready_dealers", { p_store_id: storeId }).select("dealer_user_id");
+      const query = client.rpc("kariv_escrow_checkout_ready_dealers", { p_store_id: storeId }).select("dealer_user_id");
       const page: {data: unknown; error: unknown} =
         await (after ? query.gt("dealer_user_id", after) : query).order("dealer_user_id").limit(500);
       if (page.error || !Array.isArray(page.data)) throw page.error ?? new Error("Checkout availability could not be verified.");

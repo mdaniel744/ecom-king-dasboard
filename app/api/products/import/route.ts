@@ -3,6 +3,8 @@ import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { karivImportFields, karivListingPriceError } from "@/lib/kariv-listing-pricing.mjs";
+import { isKarivMerchantStore } from "@/lib/merchant-locales";
 import { getCurrentStore } from "@/lib/get-current-store";
 import {
   MAX_PRODUCT_IMPORT_BYTES,
@@ -328,7 +330,9 @@ export async function POST(request: NextRequest) {
       dealerApplications.map((application) => application.dealer_user_id)
     );
     const warnings: string[] = [];
-    const planned = parsedRows.map((product, index) => {
+    const kariv = isKarivMerchantStore(store);
+    const planned = parsedRows.map((parsed, index) => {
+      let product = parsed;
       const idMatch = product.sourceId ? byId.get(product.sourceId) : null;
       const slugMatch = bySlug.get(product.slug);
       if (idMatch && slugMatch && idMatch.id !== slugMatch.id) {
@@ -338,6 +342,17 @@ export async function POST(request: NextRequest) {
         });
       }
       const existing = idMatch ?? slugMatch ?? null;
+      const keepHistoricDealer = kariv && existing && existing.currency?.trim().toUpperCase() !== "EUR" &&
+        !Object.hasOwn(rawRows[index], "dealer_user_id");
+      if (kariv) {
+        try {
+          product = parseProductImportRow(karivImportFields(rawRows[index], existing));
+          const issue = karivListingPriceError(product, existing);
+          if (issue) validationErrors.push({ row: index + 2, message: issue });
+        } catch (error) {
+          validationErrors.push({ row: index + 2, message: validationMessage(error) });
+        }
+      }
       return {
         existing,
         contentLanguage: product.content_language,
@@ -369,7 +384,7 @@ export async function POST(request: NextRequest) {
             product.name,
             warnings
           ),
-          dealer_user_id: resolveDealerUserId(
+          dealer_user_id: keepHistoricDealer ? existing.dealer_user_id : resolveDealerUserId(
             product.dealer_user_id,
             validDealerUserIds,
             product.name,

@@ -17,9 +17,9 @@ https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/googl
 
 ## Which watches appear
 
-Check **Market → XML Feed URLs → Check German feed readiness** to see the current selection and open a watch that needs correction. Active watches with missing color, age group, or gender and watches whose dealer cannot take payment are excluded from the German feed. Enter the confirmed values in the product editor. A recorded dial color is accepted. Invalid GTINs and suspected generated MPNs are omitted and flagged for review. The watch can still be submitted with its other verified identifiers.
+Check **Market → XML Feed URLs → Check German feed readiness** to see the current selection and open a watch that needs correction. Active watches with missing color, age group, or gender and watches without an available Kariv escrow checkout are excluded from the German feed. Enter the confirmed values in the product editor. A recorded dial color is accepted. Invalid GTINs and suspected generated MPNs are omitted and flagged for review. The watch can still be submitted with its other verified identifiers.
 
-Install the storefront migration providing `kariv_checkout_ready_dealers(uuid)` on the shared catalog before deploying this version of ECOM. The production `npm run build` verifies the migration and computes the proposed German offer count. If the release would replace a populated feed with zero qualifying offers from the current dealers, the build stops before Next.js runs. Review dealer payment readiness and missing product attributes, then build again. The deployed XML endpoint returns a retryable HTTP 503 if checkout readiness cannot be read.
+Install the storefront migration providing `kariv_escrow_checkout_ready_dealers(uuid)` on the shared catalog before deploying this version of ECOM. The production `npm run build` verifies the migration and computes the proposed German offer count. If the release would replace a populated feed with zero qualifying offers from the current dealers, the build stops before Next.js runs. Review the verified Kariv escrow recipient, dealer approval and missing product attributes, then build again. The deployed XML endpoint returns a retryable HTTP 503 if checkout readiness cannot be read.
 
 Kariv uses a **standard** Merchant Center account and combines watches sold by independent dealers in its scheduled German feed. Google’s marketplace rules require the receiving account structure to represent the sellers. This remains an account-level eligibility issue even for products that pass ECOM’s feed checks. [Google’s marketplace account guidance](https://support.google.com/merchants/answer/15108683)
 
@@ -54,3 +54,9 @@ This application threshold is independent of the capacity Google assigns to the 
 ## Previous API installations
 
 The file uses the dashboard's existing Supabase connection and the storefront dealer checkout migration described above. The old Kariv API worker is retired. If the former outbox was installed, its database owner can run `scripts/retire-kariv-gmc-outbox.sql` once to stop the old triggers and scheduled retries. It preserves job history and leaves other stores' integrations in place. The optional historical audit in `scripts/sync-gmc-cleanup.ts` is read-only.
+
+## Kariv listing currency
+
+Install `scripts/20261208120000_kariv_listing_currency.sql` in the shared Supabase project before releasing the dashboard changes. It guards direct writes and multirow updates for the Kariv store only. The migration does not rewrite existing products or orders.
+
+New watches, new prices and newly activated listings must use EUR. Existing listings in another currency keep their stored amounts and can receive editorial updates or move to draft. To price one in EUR, enter a replacement regular price and replace or clear its old sale price. The import format accepts EUR when the currency column is omitted on a new Kariv watch. Historic watches retain their previous currency when this field is omitted.

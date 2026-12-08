@@ -6,6 +6,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as karivLinks from "../lib/kariv-product-url.ts";
 import * as apparel from "../lib/merchant-apparel.ts";
+import * as karivPricing from "../lib/kariv-listing-pricing.mjs";
 import * as merchantLocales from "../lib/merchant-locales.ts";
 
 const require = createRequire(import.meta.url);
@@ -154,12 +155,12 @@ test("invalid supplied apparel details cannot reach either Google submission for
   }
 });
 
-function productSaveFixture() {
+function productSaveFixture(currentStore = store) {
   const saved = [];
   const validation = loadModule("../lib/validation.ts", {});
   const actions = loadModule("../app/dashboard/products/actions.ts", {
     "next/cache": { revalidatePath() {} }, "next/server": { after() {} },
-    "@/lib/get-current-store": { getCurrentStore: async () => store },
+    "@/lib/get-current-store": { getCurrentStore: async () => currentStore },
     "@/lib/supabase-admin": { supabaseAdmin: { from(table) {
       assert.equal(table, "products");
       return { insert(payload) { saved.push(payload); return this; }, select() { return this; },
@@ -167,6 +168,7 @@ function productSaveFixture() {
     } } },
     "@/lib/slug": { slugify: value => value.toLowerCase().replaceAll(" ", "-") },
     "@/lib/google-merchant": { GoogleMerchantConfigError: class extends Error {}, GoogleMerchantValidationError: class extends Error {} },
+    "@/lib/kariv-listing-pricing.mjs": karivPricing,
     "@/lib/merchant-rules": {}, "@/lib/merchant-locales": merchantLocales, "@/lib/market-pricing": {},
     "@/lib/merchant-product-type": { buildMerchantProductType: async () => null },
     "@/lib/validation": validation,
@@ -179,6 +181,21 @@ function productSaveFixture() {
   });
   return { actions, saved };
 }
+
+test("the Kariv create action defaults omitted currency to EUR and rejects a foreign currency before insertion", async () => {
+  const { actions, saved } = productSaveFixture({ ...store, id: "7efd71bc-0287-4f40-8a2f-1de330c49522" });
+  const form = new FormData();
+  form.set("name", "Watch");
+  form.set("price", "1100");
+  form.set("currency", "GBP");
+  const invalid = await actions.createProduct(form);
+  assert.equal(invalid.success, false);
+  assert.match(invalid.fieldErrors.currency, /EUR/);
+  assert.equal(saved.length, 0);
+  form.delete("currency");
+  assert.equal((await actions.createProduct(form)).success, true);
+  assert.deepEqual(saved.map(row => [row.price, row.currency]), [[1100, "EUR"]]);
+});
 
 test("the product save persists apparel details into the existing attributes, including clear and validation", async () => {
   const { actions, saved } = productSaveFixture();
