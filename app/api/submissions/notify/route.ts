@@ -220,13 +220,27 @@ function notificationDetails(type: NotificationType, row: Record<string, unknown
     // details.items = [{sku, title, quantity}], details.postcode / unloading / country. No prices.
     const isMultiItemQuote = !isFlatQuote && source === "quote_request" && Array.isArray(details.items);
 
+    // Lines/contact shape (e.g. SBL Containers): details.source = contact|cart_quote|checkout_order,
+    // details.lines = [{product_id, slug, name, quantity, unit_price, sale_price}] (EUR net; sale_price
+    // is what's charged when lower), details.totals = {net, vat?, gross?, vat_rate?, currency},
+    // details.contact = {company, street, postcode, city, country}, details.ref = storefront reference.
+    const isLinesShape =
+      !isFlatQuote &&
+      !isMultiItemQuote &&
+      Array.isArray(details.lines) &&
+      typeof details.contact === "object" &&
+      details.contact !== null;
+    const isLinesOrder = isLinesShape && source === "checkout_order";
+    const isLinesQuote = isLinesShape && source === "cart_quote";
+
     const isNestedQuote =
       !isFlatQuote &&
       !isMultiItemQuote &&
+      !isLinesShape &&
       source !== "kontakt-form" &&
       (Object.keys(pricing).length > 0 || hasContainerSpec);
 
-    const isQuote = isFlatQuote || isNestedQuote || isMultiItemQuote;
+    const isQuote = isFlatQuote || isNestedQuote || isMultiItemQuote || isLinesQuote;
 
     let lineItems: LineItem[] | null = null;
     let totalLabel: string | null = null;
@@ -274,6 +288,31 @@ function notificationDetails(type: NotificationType, row: Record<string, unknown
             lineTotal: null,
           }))
         : null;
+    } else if (isLinesShape) {
+      const totals = asRecord(details.totals);
+      const currency = totals.currency ?? "EUR";
+      const lines = (details.lines as unknown[]).slice(0, 30).map((line) => asRecord(line));
+      lineItems = lines.length
+        ? lines.map((line) => {
+            const qty = Number(line.quantity) || 1;
+            const charged = line.sale_price != null ? Number(line.sale_price) : Number(line.unit_price);
+            return {
+              name: text(line.name, text(line.slug, "Product")),
+              url: null,
+              sku: typeof line.slug === "string" ? line.slug : null,
+              unitPrice: Number.isFinite(charged) ? moneyValue(charged, currency) : null,
+              qty,
+              lineTotal: Number.isFinite(charged) ? moneyValue(charged * qty, currency) : null,
+            };
+          })
+        : null;
+      if (totals.gross != null) {
+        totalLabel = "Total (incl. VAT)";
+        total = moneyValue(totals.gross, currency);
+      } else if (totals.net != null) {
+        totalLabel = "Total (excl. VAT)";
+        total = moneyValue(totals.net, currency);
+      }
     }
     // isNestedQuote but no pricing.product_title (pricing was null/not computed): lineItems stays
     // null — no product table, but heading is still "New quote request" and extraRows below cover
@@ -326,6 +365,28 @@ function notificationDetails(type: NotificationType, row: Record<string, unknown
       if (typeof details.unloading === "string" && MIETBOXS_UNLOADING_LABELS[details.unloading]) {
         extraRows.push({ label: "Unloading", value: MIETBOXS_UNLOADING_LABELS[details.unloading] });
       }
+    } else if (isLinesShape) {
+      const contact = asRecord(details.contact);
+      if (text(contact.company, "")) extraRows.push({ label: "Company", value: text(contact.company) });
+      const cityLine = [contact.postcode, contact.city].filter((v) => typeof v === "string" && v.trim()).join(" ");
+      const addr = [contact.street, cityLine].filter((v) => typeof v === "string" && v.trim()).join(", ");
+      if (addr) extraRows.push({ label: source !== "contact" ? "Delivery address" : "Address", value: addr });
+      if (text(contact.country, "")) extraRows.push({ label: "Country", value: text(contact.country) });
+      const totals = asRecord(details.totals);
+      if (totals.net != null && totals.gross != null) {
+        extraRows.push({ label: "Net", value: moneyValue(totals.net, totals.currency ?? "EUR") ?? "" });
+        if (totals.vat != null)
+          extraRows.push({
+            label: `VAT${totals.vat_rate != null ? ` (${totals.vat_rate}%)` : ""}`,
+            value: moneyValue(totals.vat, totals.currency ?? "EUR") ?? "",
+          });
+      }
+      if (isLinesQuote) extraRows.push({ label: "VAT", value: "Depends on destination; quote separately" });
+      if (details.payment === "sepa") extraRows.push({ label: "Payment", value: "SEPA bank transfer (invoice to follow)" });
+      else if (text(details.payment, "")) extraRows.push({ label: "Payment", value: text(details.payment) });
+      if (text(details.ref, "")) extraRows.push({ label: "Website reference", value: text(details.ref) });
+      if (details.shipping === "free_germany") extraRows.push({ label: "Shipping", value: "Free delivery within Germany" });
+      else if (text(details.shipping, "")) extraRows.push({ label: "Shipping", value: text(details.shipping) });
     } else if (text(details.subject, "")) {
       // Contact-form submissions (e.g. diecontainers' kontakt-form) carry a customer-chosen
       // subject line separate from the free-text message — surface it so it isn't silently lost.
@@ -333,8 +394,8 @@ function notificationDetails(type: NotificationType, row: Record<string, unknown
     }
 
     return {
-      heading: isQuote ? "New quote request" : "New contact message",
-      reference: text(row.inquiry_number, `Enquiry ${String(row.id).slice(0, 8).toUpperCase()}`),
+      heading: isLinesOrder ? "New order" : isQuote ? "New quote request" : "New contact message",
+      reference: text(row.inquiry_number, text(details.ref, "") || `Enquiry ${String(row.id).slice(0, 8).toUpperCase()}`),
       customerName: text(row.customer_name, "Anonymous customer"),
       customerEmail: text(row.customer_email),
       customerPhone: text(row.customer_phone),
