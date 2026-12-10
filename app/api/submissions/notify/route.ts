@@ -230,8 +230,8 @@ function notificationDetails(type: NotificationType, row: Record<string, unknown
       Array.isArray(details.lines) &&
       typeof details.contact === "object" &&
       details.contact !== null;
-    const isLinesOrder = isLinesShape && source === "checkout_order";
-    const isLinesQuote = isLinesShape && source === "cart_quote";
+    const isLinesOrder = isLinesShape && (source === "checkout_order" || source === "order");
+    const isLinesQuote = isLinesShape && (source === "cart_quote" || source === "quote");
 
     const isNestedQuote =
       !isFlatQuote &&
@@ -374,15 +374,26 @@ function notificationDetails(type: NotificationType, row: Record<string, unknown
       if (text(contact.country, "")) extraRows.push({ label: "Country", value: text(contact.country) });
       const totals = asRecord(details.totals);
       if (totals.net != null && totals.gross != null) {
-        extraRows.push({ label: "Net", value: moneyValue(totals.net, totals.currency ?? "EUR") ?? "" });
+        extraRows.push({ label: "Net (goods)", value: moneyValue(totals.net, totals.currency ?? "EUR") ?? "" });
+        if (totals.shipping != null)
+          extraRows.push({ label: "Delivery (net)", value: moneyValue(totals.shipping, totals.currency ?? "EUR") ?? "" });
         if (totals.vat != null)
           extraRows.push({
             label: `VAT${totals.vat_rate != null ? ` (${totals.vat_rate}%)` : ""}`,
             value: moneyValue(totals.vat, totals.currency ?? "EUR") ?? "",
           });
       }
-      if (isLinesQuote) extraRows.push({ label: "VAT", value: "Depends on destination; quote separately" });
+      if (contact.access === "special") extraRows.push({ label: "Site access", value: "Special (island, difficult access or special unloading)" });
+      else if (contact.access === "standard") extraRows.push({ label: "Site access", value: "Standard" });
+      if (isLinesQuote && Array.isArray(details.quote_items)) {
+        const picked = (details.quote_items as unknown[]).slice(0, 20).map((i) => asRecord(i))
+          .map((i) => [i.size, i.type, i.height, i.condition, i.color].filter((v) => typeof v === "string" && v.trim()).join(", ") + (Number(i.quantity) > 1 ? ` × ${Number(i.quantity)}` : ""))
+          .filter(Boolean);
+        if (picked.length) extraRows.push({ label: "Requested configuration", value: picked.join("; ") });
+      }
+      if (source === "cart_quote") extraRows.push({ label: "VAT", value: "Depends on destination; quote separately" });
       if (details.payment === "sepa") extraRows.push({ label: "Payment", value: "SEPA bank transfer (invoice to follow)" });
+      else if (details.payment === "invoice") extraRows.push({ label: "Payment", value: "B2B invoice" });
       else if (text(details.payment, "")) extraRows.push({ label: "Payment", value: text(details.payment) });
       if (text(details.ref, "")) extraRows.push({ label: "Website reference", value: text(details.ref) });
       if (details.shipping === "free_germany") extraRows.push({ label: "Shipping", value: "Free delivery within Germany" });
