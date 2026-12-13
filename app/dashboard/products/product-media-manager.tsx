@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
   Check,
   ImageIcon,
@@ -33,7 +33,8 @@ export type ProductMediaItem = {
 };
 
 type Props = {
-  initialItems: ProductMediaItem[];
+  items: ProductMediaItem[];
+  setItems: Dispatch<SetStateAction<ProductMediaItem[]>>;
   productName: string;
   productDescription: string;
   brand: string;
@@ -58,13 +59,12 @@ function validMediaUrl(value: string) {
 }
 
 export function ProductMediaManager({
-  initialItems,
+  items, setItems,
   productName,
   productDescription,
   brand,
 }: Props) {
-  const [items, setItems] = useState<ProductMediaItem[]>(initialItems);
-  const [selectedId, setSelectedId] = useState(initialItems[0]?.id ?? "");
+  const [selectedId, setSelectedId] = useState(items[0]?.id ?? "");
   const [linkedUrl, setLinkedUrl] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ completed: number; total: number } | null>(
@@ -73,7 +73,7 @@ export function ProductMediaManager({
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(() => new Set());
   const [generatingAltId, setGeneratingAltId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const nextIdRef = useRef(initialItems.length);
+  const nextIdRef = useRef(items.length);
 
   const selectedIndex = Math.max(
     0,
@@ -260,7 +260,7 @@ export function ProductMediaManager({
   }
 
   return (
-    <Card className="mt-4">
+    <Card className="mt-4" id="product-media" tabIndex={-1}>
       {items.map((item) => (
         <div key={`fields-${item.id}`}>
           <input type="hidden" name="images" value={item.url} />

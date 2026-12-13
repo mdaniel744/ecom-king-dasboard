@@ -8,6 +8,7 @@ import * as karivLinks from "../lib/kariv-product-url.ts";
 import * as apparel from "../lib/merchant-apparel.ts";
 import * as karivPricing from "../lib/kariv-listing-pricing.mjs";
 import * as merchantLocales from "../lib/merchant-locales.ts";
+import * as identifiers from "../lib/product-identifiers.ts";
 
 const require = createRequire(import.meta.url);
 const store = { id: "00000000-0000-4000-8000-000000000001", name: "Apparel Store", domain: "store.example",
@@ -172,6 +173,8 @@ function productSaveFixture(currentStore = store) {
     "@/lib/merchant-rules": {}, "@/lib/merchant-locales": merchantLocales, "@/lib/market-pricing": {},
     "@/lib/merchant-product-type": { buildMerchantProductType: async () => null },
     "@/lib/validation": validation,
+    "@/lib/product-identifiers": identifiers,
+    "@/lib/product-seo-store": {},
     "@/lib/bulk-product-management": loadModule("../lib/bulk-product-management.ts", {}),
     "@/lib/action-result": { ok: () => ({ success: true }), toActionResult: error => ({ success: false, fieldErrors: error.fieldErrors }) },
     "@/lib/translate": { TranslationError: class extends Error {} },
@@ -181,6 +184,21 @@ function productSaveFixture(currentStore = store) {
   });
   return { actions, saved };
 }
+
+test("product saves validate GTIN, preserve leading zeroes and permit clearing a barcode", async () => {
+  const { actions, saved } = productSaveFixture();
+  const form = new FormData();
+  form.set("name", "Model");
+  form.set("gtin", "036000291451");
+  assert.match((await actions.createProduct(form)).fieldErrors.gtin, /GTIN/);
+  assert.equal(saved.length, 0);
+  form.set("gtin", "036000291452");
+  assert.equal((await actions.createProduct(form)).success, true);
+  assert.equal(saved[0].gtin, "036000291452");
+  form.set("gtin", "");
+  assert.equal((await actions.createProduct(form)).success, true);
+  assert.equal(saved[1].gtin, null);
+});
 
 test("the Kariv create action defaults omitted currency to EUR and rejects a foreign currency before insertion", async () => {
   const { actions, saved } = productSaveFixture({ ...store, id: "7efd71bc-0287-4f40-8a2f-1de330c49522" });

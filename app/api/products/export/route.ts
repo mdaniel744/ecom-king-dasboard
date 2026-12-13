@@ -11,6 +11,8 @@ import {
 } from "@/lib/product-transfer";
 import { slugify } from "@/lib/slug";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { missingSeoTable } from "@/lib/product-seo-store";
+import type { ProductSeo } from "@/lib/product-seo";
 import type { Brand, Category, Collection, Product, ProductFamily } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -27,9 +29,10 @@ async function fetchStoreRows<T>(table: string, storeId: string): Promise<T[]> {
       .from(table)
       .select("*")
       .eq("store_id", storeId)
-      .order("created_at", { ascending: true })
+      .order(table === "product_seo" ? "product_id" : "created_at", { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
 
+    if (error && table === "product_seo" && missingSeoTable(error)) return [];
     if (error) throw new Error(`Failed to load ${table}: ${error.message}`);
     const page = (data ?? []) as T[];
     rows.push(...page);
@@ -47,6 +50,7 @@ function structuredBackupRow(row: ProductBackupRow) {
     image_alts: JSON.parse(String(row.image_alts || "[]")),
     image_descriptions: JSON.parse(String(row.image_descriptions || "[]")),
     attributes: JSON.parse(String(row.attributes || "{}")),
+    seo_settings: row.seo_settings ? JSON.parse(String(row.seo_settings)) : null,
   };
 }
 
@@ -114,7 +118,7 @@ function workbookFor(rows: ProductBackupRow[], storeName: string) {
   ]);
   instructions.addRow([
     "Structured data",
-    "images, image_titles, image_alts and image_descriptions are JSON arrays. attributes is a JSON object.",
+    "Media columns are JSON arrays. attributes and seo_settings are JSON objects. Keep private tags in this backup confidential.",
   ]);
   instructions.addRow(["Column", "Description"]);
   for (const column of PRODUCT_BACKUP_COLUMNS) {
@@ -151,18 +155,20 @@ export async function GET(request: NextRequest) {
 
   try {
     const store = await getCurrentStore();
-    const [products, categories, brands, collections, families] = await Promise.all([
+    const [products, categories, brands, collections, families, seoRows] = await Promise.all([
       fetchStoreRows<Product>("products", store.id),
       fetchStoreRows<Category>("categories", store.id),
       fetchStoreRows<Brand>("brands", store.id),
       fetchStoreRows<Collection>("collections", store.id),
       fetchStoreRows<ProductFamily>("product_families", store.id),
+      fetchStoreRows<{product_id: string; settings: ProductSeo}>("product_seo", store.id),
     ]);
     const rows = buildProductBackupRows(products, {
       categories,
       brands,
       collections,
       families,
+      seo: new Map(seoRows.map(row => [row.product_id, row.settings])),
     }, store.google_content_language);
     const date = new Date().toISOString().slice(0, 10);
     const baseName = `${slugify(store.name) || "store"}-products-${date}`;

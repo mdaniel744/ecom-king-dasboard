@@ -15,6 +15,8 @@ import {
   type ParsedProductImport,
 } from "@/lib/product-transfer";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getProductSeo, parseProductSeo } from "@/lib/product-seo-store";
+import type { ProductSeo } from "@/lib/product-seo";
 import { TranslationError } from "@/lib/translate";
 import {
   prepareProductContentForSave,
@@ -278,9 +280,14 @@ export async function POST(request: NextRequest) {
 
     const validationErrors: Array<{ row: number; message: string }> = [];
     const parsedRows: ParsedProductImport[] = [];
+    const seoByRow = new Map<number, ProductSeo>();
     rawRows.forEach((row, index) => {
       try {
-        parsedRows.push(parseProductImportRow(row));
+        const parsed = parseProductImportRow(row);
+        parsedRows.push(parsed);
+        if (row.seo_settings != null && row.seo_settings !== "") {
+          seoByRow.set(index, parseProductSeo(row.seo_settings, parsed.images));
+        }
       } catch (error) {
         if (validationErrors.length < 25) {
           validationErrors.push({ row: index + 2, message: validationMessage(error) });
@@ -312,6 +319,10 @@ export async function POST(request: NextRequest) {
     }
 
     const store = await getCurrentStore();
+    if (seoByRow.size) {
+      const { error } = await getProductSeo(store.id);
+      if (error) return NextResponse.json({ error }, { status: 422 });
+    }
     const [existingProducts, categories, brands, collections, families, dealerApplications] = await Promise.all([
       fetchStoreRows<Product>("products", store.id),
       fetchStoreRows<Category>("categories", store.id),
@@ -447,6 +458,14 @@ export async function POST(request: NextRequest) {
     );
     if (importError) throw new Error(`Failed to save imported products: ${importError.message}`);
 
+    if (seoByRow.size) {
+      const { error } = await supabaseAdmin.from("product_seo").upsert(
+        Array.from(seoByRow, ([index, settings]) => ({
+          store_id: store.id, product_id: preparedRows[index].id, settings,
+        })), { onConflict: "store_id,product_id" }
+      );
+      if (error) throw new Error("Products were imported, but advanced SEO could not be restored. Retry the import.");
+    }
     await mapBounded(preparedRows, (item) =>
       saveIncomingProductTranslations(store, item.id, item.incomingTranslations)
     );

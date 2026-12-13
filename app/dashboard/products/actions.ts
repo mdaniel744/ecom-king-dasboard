@@ -7,6 +7,8 @@ import { after } from "next/server";
 import { getCurrentStore } from "@/lib/get-current-store";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { slugify } from "@/lib/slug";
+import { isValidMerchantGtin } from "@/lib/product-identifiers";
+import { prepareProductSeo, saveProductSeo } from "@/lib/product-seo-store";
 import {
   upsertGoogleProduct,
   GoogleMerchantConfigError,
@@ -46,6 +48,7 @@ const productPayloadSchema = z.object({
   condition: z.enum(["new", "used", "refurbished"]),
   brand: z.string().trim().max(200, "Brand is too long").nullable(),
   mpn: z.string().trim().max(200, "MPN is too long").nullable(),
+  gtin: z.string().refine(value => isValidMerchantGtin(value), "Enter a valid manufacturer GTIN (8, 12, 13 or 14 digits).").nullable().optional(),
   google_product_category: z.string().trim().max(500, "Google product category is too long").nullable(),
   google_title: z.string().trim().max(150, "Google title is too long — Google truncates past 150 characters").nullable(),
   google_description: z.string().trim().max(5000, "Google description is too long").nullable(),
@@ -149,6 +152,7 @@ async function buildProductPayload(formData: FormData, storeId: string, defaultC
     condition: (formData.get("condition") as ProductCondition) || "new",
     brand: (formData.get("brand") as string) || null,
     mpn: explicitMpn || referenceNumber,
+    ...(formData.has("gtin") ? { gtin: String(formData.get("gtin")).trim() || null } : {}),
     google_product_category: (formData.get("google_product_category") as string) || null,
     google_title: (formData.get("google_title") as string)?.trim() || null,
     google_description: (formData.get("google_description") as string)?.trim() || null,
@@ -183,6 +187,7 @@ export async function createProduct(formData: FormData): Promise<ActionResult> {
     const store = await getCurrentStore();
     const kariv = isKarivMerchantStore(store);
     const rawPayload = await buildProductPayload(formData, store.id, kariv ? "EUR" : "USD");
+    const seo = formData.has("seo_settings") ? await prepareProductSeo(store.id, formData, rawPayload.images) : null;
     if (kariv) {
       rawPayload.currency = rawPayload.currency.toUpperCase();
       const issue = karivListingPriceError(rawPayload);
@@ -205,6 +210,7 @@ export async function createProduct(formData: FormData): Promise<ActionResult> {
 
     if (error) throw error;
 
+    if (seo) await saveProductSeo(store.id, product.id, seo);
     await saveIncomingProductTranslations(store, product.id, prepared.incomingTranslations);
     after(async () => {
       await syncProductTranslations(store, product as Product);
@@ -235,6 +241,7 @@ export async function updateProduct(productId: string, formData: FormData): Prom
       throw lookupError ?? new Error("This listing could not be found in your store.");
     }
     const rawPayload = await buildProductPayload(formData, store.id, kariv ? existingProduct?.currency ?? "EUR" : "USD");
+    const seo = formData.has("seo_settings") ? await prepareProductSeo(store.id, formData, rawPayload.images) : null;
     if (kariv && existingProduct) {
       rawPayload.currency = rawPayload.currency.toUpperCase();
       if (!formData.has("price")) rawPayload.price = existingProduct.price;
@@ -262,6 +269,7 @@ export async function updateProduct(productId: string, formData: FormData): Prom
 
     if (error) throw error;
 
+    if (seo) await saveProductSeo(store.id, product.id, seo);
     await saveIncomingProductTranslations(store, product.id, prepared.incomingTranslations);
     const sourceChangedFields =
       prepared.actualLocale === store.google_content_language

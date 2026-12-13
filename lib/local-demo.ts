@@ -668,11 +668,11 @@ const demoRowsByTable: Record<string, Record<string, unknown>[]> = {
   order_messages: demoEscrowMessages as unknown as Record<string, unknown>[],
 };
 
-// The order page, send action and PDF endpoint run in separate Next bundles.
-// Keep this demo-only archive in memory across those bundles (never a real DB).
+// Product and order pages and actions run in separate Next bundles.
+// Keep demo-only changes in memory across those bundles (never a real DB).
 if (isLocalDemoMode) {
   const shared = demoRuntime.ecomKingDemoInvoiceTables ??= {};
-  for (const table of ["checkout_orders", "checkout_invoice_documents", "invoice_settings", "payment_settings"]) {
+  for (const table of ["checkout_orders", "checkout_invoice_documents", "invoice_settings", "payment_settings", "products", "product_seo"]) {
     demoRowsByTable[table] = shared[table] ??= demoRowsByTable[table] ?? [];
   }
 }

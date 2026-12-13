@@ -1,5 +1,7 @@
 import { notFound } from "next/navigation";
 import { getCurrentStore } from "@/lib/get-current-store";
+import { seoStore } from "@/lib/product-seo";
+import { getProductSeo } from "@/lib/product-seo-store";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getAttributeDefs, getAttributePresets } from "@/lib/attribute-defs";
 import { ProductForm } from "@/app/dashboard/products/product-form";
@@ -32,7 +34,7 @@ export default async function EditProductPage({
   );
   const store = await getCurrentStore();
 
-  const [{ data: product }, { data: categories }, { data: brands }, { data: collections }, { data: families }, attributeDefs, attributePresets] =
+  const [{ data: product }, { data: categories }, { data: brands }, { data: collections }, { data: families }, attributeDefs, attributePresets, seoState] =
     await Promise.all([
       supabaseAdmin
         .from("products")
@@ -50,13 +52,17 @@ export default async function EditProductPage({
       supabaseAdmin.from("product_families").select("*").eq("store_id", store.id).order("name"),
       getAttributeDefs(store.id),
       getAttributePresets(store.id),
+      getProductSeo(store.id, id),
     ]);
 
   if (!product) notFound();
 
   return (
     <ProductForm
+      key={id}
       storeId={store.id}
+      seoSite={seoStore(store)}
+      seoState={seoState}
       action={updateProduct.bind(null, id)}
       product={product as Product}
       categories={(categories ?? []) as Category[]}

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { slugify } from "@/lib/slug";
 import type { Brand, Category, Collection, Product, ProductFamily } from "@/lib/types";
+import type { ProductSeo } from "@/lib/product-seo";
 
 export const PRODUCT_BACKUP_SCHEMA = "ecom-king-products";
 export const PRODUCT_BACKUP_VERSION = 2;
@@ -17,6 +18,7 @@ export const PRODUCT_BACKUP_COLUMNS = [
   { key: "description", description: "Complete product description; HTML is preserved." },
   { key: "meta_title", description: "SEO title for search engines." },
   { key: "meta_description", description: "SEO description for search engines." },
+  { key: "seo_settings", description: "Private product tags, focus phrase and search/sharing overrides (JSON). Blank preserves existing settings." },
   { key: "price", description: "Regular price as a number." },
   { key: "sale_price", description: "Optional sale price as a number." },
   { key: "currency", description: "Three-letter ISO currency code." },
@@ -70,6 +72,7 @@ export type ProductBackupLookups = {
   brands: Brand[];
   collections: Collection[];
   families: ProductFamily[];
+  seo?: Map<string, ProductSeo>;
 };
 
 function byId<T extends { id: string }>(items: T[]) {
@@ -102,6 +105,7 @@ export function buildProductBackupRows(
       description: product.description,
       meta_title: product.meta_title,
       meta_description: product.meta_description,
+      seo_settings: JSON.stringify(lookups.seo?.get(product.id)) ?? null,
       price: product.price,
       sale_price: product.sale_price,
       currency: product.currency,

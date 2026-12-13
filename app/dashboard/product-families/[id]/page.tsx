@@ -11,6 +11,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FamilyDialog } from "@/app/dashboard/product-families/family-dialog";
 import { FamilyVariantList } from "@/app/dashboard/product-families/[id]/family-variant-list";
 import { ProductForm } from "@/app/dashboard/products/product-form";
+import { seoStore } from "@/lib/product-seo";
+import { getProductSeo } from "@/lib/product-seo-store";
 import { updateProduct } from "@/app/dashboard/products/actions";
 import { getPrimaryStoreCurrency, getStoreMarketPricing } from "@/lib/merchant-locales";
 import { configuredProductContentLocales } from "@/lib/product-content-language";
@@ -185,7 +187,10 @@ export default async function ProductFamilyDetailPage({
       {selectedProduct && (
         <section id="variant-editor" className="mt-6 scroll-mt-6 rounded-xl border border-primary/30 bg-card p-4 shadow-sm sm:p-6">
           <ProductForm
+            key={selectedProduct.id}
             storeId={store.id}
+            seoSite={seoStore(store)}
+            seoState={await getProductSeo(store.id, selectedProduct.id)}
             action={updateProduct.bind(null, selectedProduct.id)}
             product={selectedProduct}
             categories={categoryList}

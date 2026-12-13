@@ -41,12 +41,14 @@ import { CreatableCombobox } from "@/components/ui/creatable-combobox";
 import { FamilyDialog } from "@/app/dashboard/product-families/family-dialog";
 import { suggestGoogleCategory } from "./suggest-category-action";
 import { generateMpn } from "./generate-mpn-action";
-import { getKarivMerchantIdentifiers } from "@/lib/product-identifiers";
+import { getKarivMerchantIdentifiers, isValidMerchantGtin } from "@/lib/product-identifiers";
 import type { MerchantTextField } from "@/lib/kariv-merchant-text-origin";
 import { productDescriptionTextToHtml } from "@/lib/product-description-format";
 import { applyKarivListingResult, KARIV_LISTING_ROLE, prepareKarivListing } from "@/lib/kariv-listing-copy";
 import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
-import { ProductMediaManager } from "./product-media-manager";
+import { ProductMediaManager, type ProductMediaItem } from "./product-media-manager";
+import { ProductSeoFields, SeoChecks, GtinField } from "./product-seo-fields";
+import { previewProductUrl, type ProductSeoState, type SeoStore } from "@/lib/product-seo";
 import { AttributePresetPicker } from "./attribute-preset-picker";
 import { previewMarketPrices, type MarketPricePreview } from "./actions";
 import { stripHtml } from "@/lib/html";
@@ -60,6 +62,8 @@ import { MerchantApparelFields } from "./merchant-apparel-fields";
 type Props = {
   action: (formData: FormData) => Promise<ActionResult>;
   storeId: string;
+  seoSite: SeoStore;
+  seoState: ProductSeoState;
   product?: Product;
   categories: Category[];
   brands?: Brand[];
@@ -80,6 +84,8 @@ type Props = {
 export function ProductForm({
   action,
   storeId,
+  seoSite,
+  seoState,
   product,
   categories,
   brands = [],
@@ -127,6 +133,15 @@ export function ProductForm({
   const [description, setDescription] = useState(product?.description ?? "");
   const [metaTitle, setMetaTitle] = useState(product?.meta_title ?? "");
   const [metaDescription, setMetaDescription] = useState(product?.meta_description ?? "");
+  const [focusPhrase, setFocusPhrase] = useState(seoState.settings?.focus_keyphrase ?? "");
+  const [gtin, setGtin] = useState(product?.gtin ?? "");
+  const [media, setMedia] = useState<ProductMediaItem[]>(() => (product?.images ?? []).map((url, index) => ({
+    id: `existing-${index}`, url,
+    title: product?.image_titles?.[index] ?? "",
+    alt: product?.image_alts?.[index] ?? "",
+    description: product?.image_descriptions?.[index] ?? "",
+  })));
+  const previewSlug = slug && slug === product?.slug ? slug : slugify(slug || name);
   const [brand, setBrand] = useState(product?.brand ?? "");
   const [selectedBrandId, setSelectedBrandId] = useState(product?.brand_id ?? "");
   const [selectedCollectionId, setSelectedCollectionId] = useState(product?.collection_id ?? "");
@@ -258,6 +273,12 @@ export function ProductForm({
   function handleSubmit(formData: FormData) {
     setError(null);
     setFieldErrors({});
+    if (formData.has("gtin") && gtin.trim() && !isValidMerchantGtin(gtin.trim())) {
+      document.getElementById("merchant-details")?.setAttribute("open", "");
+      document.getElementById("gtin")?.focus();
+      toast.error("Check the manufacturer barcode or leave GTIN empty.");
+      return;
+    }
     for (const [field, output] of Object.entries(aiOutputs)) {
       if (output.locale === contentLanguage && formData.get(field) === output.value) {
         formData.set("merchant_ai_" + field, output.value.trim());
@@ -1016,7 +1037,7 @@ export function ProductForm({
           </Card>
 
           <Card className="overflow-hidden">
-            <details className="group">
+            <details id="merchant-details" className="group">
               <summary className="flex cursor-pointer list-none items-center gap-3 px-6 py-5 text-left [&::-webkit-details-marker]:hidden">
                 <span className="rounded-lg bg-primary/10 p-2 text-primary">
                   <ShoppingCart className="h-4 w-4" />
@@ -1053,6 +1074,7 @@ export function ProductForm({
                 <Input id="brand" name="brand" value={brand} onChange={(e) => setBrand(e.target.value)} />
                 <FieldError name="brand" errors={fieldErrors} />
               </div>
+              <GtinField value={gtin} initial={product?.gtin ?? ""} onChange={setGtin} />
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -1199,13 +1221,7 @@ export function ProductForm({
       </div>
 
       <ProductMediaManager
-        initialItems={(product?.images ?? []).map((url, index) => ({
-          id: `existing-${index}`,
-          url,
-          title: product?.image_titles?.[index] ?? "",
-          alt: product?.image_alts?.[index] ?? "",
-          description: product?.image_descriptions?.[index] ?? "",
-        }))}
+        items={media} setItems={setMedia}
         productName={name}
         productDescription={description}
         brand={brand}
@@ -1284,7 +1300,12 @@ export function ProductForm({
               </div>
               <FieldError name="meta_description" errors={fieldErrors} />
             </div>
-
+            <ProductSeoFields state={seoState} locale={contentLanguage} media={media}
+              focusPhrase={focusPhrase} onFocusPhraseChange={setFocusPhrase}
+              suggestions={[brands.find(b => b.id === selectedBrandId)?.name || brand,
+                categories.find(c => c.id === selectedCategoryId)?.name || "", ...attrs.map(([, value]) => value)]}
+              title={metaTitle || name} description={metaDescription || shortDescription}
+            />
           </div>
 
           <div className="rounded-xl border bg-muted/20 p-5 lg:self-start">
@@ -1293,7 +1314,7 @@ export function ProductForm({
             </p>
             <div className="mt-4 rounded-lg border bg-background p-4 shadow-sm">
               <p className="truncate text-sm text-emerald-700">
-                example-store.com/products/{slug || "product-url"}
+                {previewProductUrl(seoSite, previewSlug, contentLanguage)}
               </p>
               <p className="mt-1 line-clamp-1 text-xl text-blue-700">
                 {metaTitle || name || "Your product SEO title"}
@@ -1307,6 +1328,10 @@ export function ProductForm({
             <p className="mt-3 text-xs text-muted-foreground">
               Search engines may adjust the final wording depending on the customer&apos;s query.
             </p>
+            <SeoChecks title={metaTitle} description={metaDescription} slug={previewSlug} media={media}
+              focusPhrase={focusPhrase} copy={shortDescription + " " + stripHtml(description)}
+              hasIdentifier={isValidMerchantGtin(gtin.trim()) || Boolean(brand.trim() && (kariv ? karivFeedMpn : mpn.trim() || referenceNumber.trim()))}
+            />
           </div>
         </CardContent>
       </Card>
