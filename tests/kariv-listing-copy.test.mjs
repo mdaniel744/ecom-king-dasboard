@@ -16,14 +16,14 @@ test("rewrites the opening and retains quick-review markup, original links and s
   const source = listing.prepareKarivListing(document, original);
   assert.equal(source.original, "I wore the watch on a leather strap. The steel buckle is still in the box.");
   const text = JSON.stringify({ paragraphs: ["I kept the original buckle when I changed the strap."], sectionTranslations: null });
-  assert.equal(listing.applyKarivListingResult(document, original, text, "en"), "<p>I kept the original buckle when I changed the strap.</p>" + sections);
+  assert.equal(listing.applyKarivListingResult(document, original, text, "en"), "<p>I kept the original buckle when I changed the strap.</p>" + sections.replace("/en/omega/", "/omega/"));
 });
 
 test("a language switch translates text nodes and localizes Kariv links without rebuilding tables or attributes", () => {
   const head = '<h2>Dieses Exemplar</h2><p>Am Band ist eine kurze Schramme zu sehen.</p>';
   const body = '<h2>Details</h2><p>Farbe: <strong>Blau</strong>. <a href="https://24kariv.com/de/shop">Vergleichen</a><a href="https://example.com/de/watch">Quelle</a></p>';
   const result = { paragraphs: ["The band has a short scratch."], sectionTranslations: ["Details", "Colour:", "Blue", ".", "Compare", "Source"] };
-  assert.equal(listing.applyKarivListingResult(document, head + body, JSON.stringify(result), "en"), '<p>The band has a short scratch.</p><h2>Details</h2><p>Colour: <strong>Blue</strong>. <a href="https://24kariv.com/en/shop">Compare</a><a href="https://example.com/de/watch">Source</a></p>');
+  assert.equal(listing.applyKarivListingResult(document, head + body, JSON.stringify(result), "en"), '<p>The band has a short scratch.</p><h2>Details</h2><p>Colour: <strong>Blue</strong>. <a href="/shop">Compare</a><a href="https://example.com/de/watch">Source</a></p>');
   assert.throws(() => listing.applyKarivListingResult(document, head + body, JSON.stringify({ ...result, sectionTranslations: ["missing texts"] }), "en"));
   assert.throws(() => listing.readKarivListingResult(JSON.stringify({ paragraphs: ["<script>alert(1)</script>"], sectionTranslations: null }), []));
   assert.throws(() => listing.readKarivListingResult(JSON.stringify({ paragraphs: ["Nabízený exemplář"], sectionTranslations: null }), []));
@@ -66,11 +66,21 @@ test("the server action checks tenant and section count and requests a corrected
   const saved = await action.write(source, "en", "auto", listing.KARIV_LISTING_ROLE);
   assert.equal(saved.success, true);
   assert.equal(action.calls.length, 2);
+  assert.match(action.calls[0].messages[0].content, /dealer's own original text/);
+  assert.doesNotMatch(action.calls[0].messages[0].content, /conversion copywriter|SEO-rewrite/);
   assert.deepEqual(action.calls[0].response_format, { type: "json_object" });
   assert.equal(JSON.parse(action.calls[0].messages[1].content).original, prose);
   assert.match(action.calls[0].messages[0].content, /condition marks/);
-  assert.equal(listing.applyKarivListingResult(document, original, saved.data.text, "en"), "<p>My original buckle comes with the watch.</p>" + sections);
+  assert.equal(listing.applyKarivListingResult(document, original, saved.data.text, "en"), "<p>My original buckle comes with the watch.</p>" + sections.replace("/en/omega/", "/omega/"));
   const other = writer("other", []);
   assert.equal((await other.write(source, "en", "auto", listing.KARIV_LISTING_ROLE)).success, false);
   assert.equal(other.calls.length, 0);
+});
+
+test("Kariv normalizes old language paths without creating network paths or changing external references", () => {
+  const html = '<p>Mine.</p><p><a href="/de//other.example">A</a><a href="https://external.example/en/shop">B</a><a href="https://www.24kariv.com/cs/shop?page=2#brand">C</a></p>';
+  const result = listing.applyKarivListingResult(document, html, JSON.stringify({ paragraphs: ["Mine."], sectionTranslations: null }), "de");
+  assert.match(result, /href="\/other.example"/);
+  assert.match(result, /href="https:\/\/external.example\/en\/shop"/);
+  assert.match(result, /href="\/shop\?page=2#brand"/);
 });

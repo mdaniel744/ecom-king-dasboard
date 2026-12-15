@@ -3,7 +3,9 @@ export const KARIV_LISTING_ROLE = "kariv_listing_description";
 export const KARIV_LISTING_GUIDE = [
   "Edit the watch listing in the requested language using its original narrative and supplied facts. Lead with a concrete detail particular to this watch. Keep the author's vocabulary, perspective and level of detail, including condition marks, service qualifications, modifications and what is included.",
   "Use first person only where the source actually speaks that way. Do not invent ownership, inspection, servicing, a business name, or a house style. Retain attributed third-party reports and uncertainty; omit conflicting specifications. Avoid stock introductions and phrases such as 'this example', 'the seller says' and 'the dealer describes'.",
-  "Supply one or more natural paragraphs according to the available evidence. Do not add headings, bullets, sales claims, invented benefits or extra specifications. Existing quick-review sections will be reattached by the application.",
+  "Use the dealer's own original text as the style sample. Keep clipped workshop notes short. Preserve a personal account in its original order. For an inventory note, keep the dealer's direct wording and emphasis. Do not give every dealer a polished catalogue voice.",
+  "Let the strongest supplied detail determine the opening. It might be a visible mark, a dated repair, the fit of a bracelet or an unusual accessory. Preserve the number and rhythm of paragraphs when they make sense. If only one detail is known, one sentence is enough.",
+  "No fixed sequence of model, case, movement, condition and delivery. Leave routine technical data in the existing fields. Never add a feature list, summary table, FAQ, comparison section, generic conclusion or call to action. Include any specific defects even if the original title sounds positive.",
   "Return one JSON object: paragraphs is an array of prose strings. sectionTranslations is null when the existing section text is already in the requested language; otherwise translate each supplied sectionTexts string faithfully in its existing order. Keep measurements, model references and dates exact. Do not rewrite the sections, omit entries or add markup.",
 ].join(" ");
 
@@ -59,11 +61,16 @@ export function applyKarivListingResult(document: Document, html: string, genera
     nodes.forEach((node, i) => {
       node.data = node.data.replace(/\S(?:[\s\S]*\S)?/u, () => sectionTranslations[i].trim());
     });
-    if (["de", "en", "cs"].includes(locale)) {
-      for (const a of template.content.querySelectorAll("a[href]")) {
-        const href = a.getAttribute("href")!;
-        a.setAttribute("href", href.replace(/^(https:\/\/(?:www\.)?24kariv\.com)?\/(de|en|cs)(?=\/)/i, (_, origin) => `${origin ?? ""}/${locale}`));
-      }
+  }
+  // All saved language variants point at the same public German storefront.
+  if (["de", "en", "cs"].includes(locale)) {
+    for (const a of template.content.querySelectorAll("a[href]")) {
+      const href = a.getAttribute("href")!;
+      if (/[\\\u0000-\u001f]/.test(href)) continue;
+      const internal = href.replace(/^(?:https?:)?\/\/(?:www\.)?24kariv\.com(?=\/|[?#]|$)/i, "");
+      if (!/^\/(?:de|en|cs|cz)(?=\/|[?#]|$)/i.test(internal) && internal === href) continue;
+      const target = internal.replace(/^\/(?:de|en|cs|cz)(?=\/|[?#]|$)/i, "").replace(/^\/+/, "");
+      a.setAttribute("href", "/" + target);
     }
   }
   const opening = document.createDocumentFragment();
