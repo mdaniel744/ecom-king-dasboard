@@ -15,7 +15,8 @@ import {
   GoogleMerchantValidationError,
 } from "@/lib/google-merchant";
 import { KARIV_EUR_LISTING_MESSAGE, karivListingPriceError } from "@/lib/kariv-listing-pricing.mjs";
-import { checkProductForMerchant, hasBlockingIssues } from "@/lib/merchant-rules";
+import { checkProductForMerchant, checkStoreMerchantConfig, hasBlockingIssues } from "@/lib/merchant-rules";
+import { MERCHANT_SYNC_BATCH_SIZE, type BulkSyncReport, type BulkSyncResult, type MerchantSyncInput } from "@/lib/merchant-sync-queue";
 import { validate, validateId, ValidationError } from "@/lib/validation";
 import { merchantApparelIssues, updateMerchantApparel, type MerchantApparelField } from "@/lib/merchant-apparel";
 import { ok, toActionResult, type ActionResult } from "@/lib/action-result";
@@ -440,149 +441,111 @@ export async function manageCatalogProducts(input: BulkProductInput): Promise<Ac
 }
 
 type SyncOutcome = { success: boolean; error?: string };
+export type { BulkSyncReport, BulkSyncResult } from "@/lib/merchant-sync-queue";
 
 const KARIV_SCHEDULED_FEED_MESSAGE =
   "Google fetches Kariv watches from the scheduled XML feed. Find the feed URL under Market > XML Feed URLs.";
 
-/**
- * Syncs one already-fetched product to Google and persists the resulting
- * status/error. Shared by the single-product and bulk-sync entry points so
- * both write identical, correct status — don't duplicate this logic inline.
- */
+const merchantBatchSchema = z.object({
+  productIds: z.array(z.string().uuid()).min(1).max(MERCHANT_SYNC_BATCH_SIZE),
+  familyId: z.string().uuid().optional(),
+}).strict();
+
 async function syncSingleProduct(
-  store: Store,
-  product: Product
-): Promise<SyncOutcome> {
+  store: Store, product: Product, familyId: string | undefined, signal: AbortSignal,
+): Promise<BulkSyncResult> {
+  const row = { productId: product.id, name: product.name || "Untitled product" };
+  let status: BulkSyncResult["status"];
+  let error: string | undefined;
+  let googleId: string | undefined;
   try {
-    const productType = await buildMerchantProductType(store.id, product.category_id);
-    const result = await upsertGoogleProduct(store, product, productType);
-
-    await supabaseAdmin
-      .from("products")
-      .update({
-        google_sync_status: "synced",
-        google_product_id: result.name,
-        google_sync_error: null,
-      })
-      .eq("id", product.id)
-      .eq("store_id", store.id);
-
-    return { success: true };
+    const issues = checkProductForMerchant(product, store);
+    if (hasBlockingIssues(issues)) {
+      status = "skipped";
+      error = issues.filter(issue => issue.severity === "error").map(issue => issue.message).join(" ");
+    } else {
+      const productType = await buildMerchantProductType(store.id, product.category_id);
+      const result = await upsertGoogleProduct(store, product, productType, signal);
+      googleId = result.name;
+      status = "synced";
+    }
   } catch (err) {
-    const message =
-      err instanceof GoogleMerchantConfigError || err instanceof GoogleMerchantValidationError
-        ? err.message
-        : `Google Merchant sync failed: ${err instanceof Error ? err.message : String(err)}`;
+    // A shared credential/configuration error won't improve on the next item.
+    if (err instanceof GoogleMerchantConfigError) throw err;
+    status = "failed";
+    error = signal.aborted ? "Google did not confirm all markets in time. Retry this product."
+      : err instanceof GoogleMerchantValidationError ? err.message
+      : err instanceof Error ? "Google Merchant sync failed: " + err.message
+      : "Could not prepare this product for Google. Please retry.";
+  }
 
-    await supabaseAdmin
-      .from("products")
-      .update({ google_sync_status: "error", google_sync_error: message })
-      .eq("id", product.id)
-      .eq("store_id", store.id);
+  try {
+    let update = supabaseAdmin.from("products")
+      .update(status === "synced"
+        ? { google_sync_status: "synced", google_product_id: googleId, google_sync_error: null }
+        : { google_sync_status: "error", google_sync_error: error })
+      .eq("store_id", store.id).eq("id", product.id);
+    if (familyId) update = update.eq("family_id", familyId);
+    // Don't apply an old result to a product edited while Google was responding.
+    if (product.updated_at) update = update.eq("updated_at", product.updated_at);
+    const saved = await update.select("id").maybeSingle();
+    if (saved.error || !saved.data) throw new Error("Status not saved");
+  } catch {
+    return { ...row, status: "failed", error: status === "synced"
+      ? "Google accepted the submission, but the dashboard could not save its status. Review the product before retrying."
+      : (error || "Submission failed.") + " The dashboard could not save this status." };
+  }
 
-    return { success: false, error: message };
+  return { ...row, status, error };
+}
+
+// A single bounded part of Sync All or Manage selected. The browser advances
+// by confirmed IDs only and refreshes the catalog once, not on every request.
+export async function syncAllProductsToGoogle(input?: MerchantSyncInput): Promise<BulkSyncReport> {
+  const results: BulkSyncResult[] = [];
+  const fail = (error: string): BulkSyncReport => ({ kind: "processed", results, error });
+  try {
+    const store = await getCurrentStore();
+    if (isKarivMerchantStore(store)) return fail(KARIV_SCHEDULED_FEED_MESSAGE);
+    const parsed = merchantBatchSchema.safeParse(input);
+    if (!parsed.success) return fail("Invalid sync group. Select products from the current catalog.");
+    const config = checkStoreMerchantConfig(store);
+    if (hasBlockingIssues(config)) return fail(config.map(issue => issue.message).join(" "));
+
+    const { familyId } = parsed.data;
+    const ids = [...new Set(parsed.data.productIds)];
+    const started = Date.now();
+    const signal = AbortSignal.timeout(20_000);
+    let query = supabaseAdmin.from("products").select("*").eq("store_id", store.id).in("id", ids);
+    if (familyId) query = query.eq("family_id", familyId);
+    const { data, error } = await query;
+    if (error || !data) return fail("Unable to read this product group. Please retry.");
+    const products = new Map((data as Product[]).map(product => [product.id, product]));
+    for (const id of ids) {
+      // A slow product may consume most of the request window on its own.
+      if (results.length && Date.now() - started >= 5_000) break;
+      const product = products.get(id);
+      if (!product) {
+        results.push({ productId: id, name: "Unavailable product", status: "skipped",
+          error: "This product is no longer in the selection." });
+        continue;
+      }
+      const result = await syncSingleProduct(store, product, familyId, signal);
+      results.push(result);
+      if (signal.aborted && result.status === "failed") return fail("Google took too long to respond. Retry the remaining products.");
+      // Keep pacing the shared Google account even across group boundaries.
+      if (result.status !== "skipped") await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    return { kind: "processed", results };
+  } catch (err) {
+    return fail(err instanceof GoogleMerchantConfigError ? err.message
+      : "Sync was interrupted. Check your store connection and try again.");
   }
 }
 
 export async function syncProductToGoogle(productId: string): Promise<SyncOutcome> {
-  productId = validateId(productId);
-  const store = await getCurrentStore();
-  if (isKarivMerchantStore(store)) {
-    return { success: false, error: KARIV_SCHEDULED_FEED_MESSAGE };
-  }
-
-  const { data: product, error: fetchError } = await supabaseAdmin
-    .from("products")
-    .select("*")
-    .eq("id", productId)
-    .eq("store_id", store.id)
-    .single();
-
-  if (fetchError || !product) {
-    return { success: false, error: "Product not found." };
-  }
-
-  const outcome = await syncSingleProduct(store, product as Product);
-  revalidatePath("/dashboard/products");
-  return outcome;
-}
-
-export type BulkSyncResult = {
-  productId: string;
-  name: string;
-  status: "synced" | "skipped" | "failed";
-  error?: string;
-};
-
-export type BulkSyncReport = { kind: "processed"; results: BulkSyncResult[]; error?: string };
-
-// The Google service account credential is shared across every tenant on
-// the platform (see CLAUDE.md) — these bound how much of that shared quota
-// a single store's bulk sync click can consume in one run. Since
-// upsertGoogleProduct now submits once per (market x locale) combination
-// internally (paced with its own small delay), a single "product" here can
-// mean several real API calls — this delay is on top of that, between
-// products, not a replacement for it.
-const MAX_BULK_SYNC = 200;
-const BULK_SYNC_DELAY_MS = 150;
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Syncs every product in the store, skipping (without calling Google) any
- * product the deterministic rules engine already knows will be rejected —
- * this avoids burning API calls on known-bad data and gives the user a
- * precise reason for every product that didn't end up synced. Capped and
- * throttled (see constants above) since this hits a service account shared
- * by every tenant, not just this store.
- */
-export async function syncAllProductsToGoogle(): Promise<BulkSyncReport> {
-  const store = await getCurrentStore();
-  if (isKarivMerchantStore(store)) {
-    return { kind: "processed", results: [], error: KARIV_SCHEDULED_FEED_MESSAGE };
-  }
-
-  const { data: allProducts, error } = await supabaseAdmin
-    .from("products")
-    .select("*")
-    .eq("store_id", store.id)
-    .limit(MAX_BULK_SYNC);
-
-  if (error || !allProducts) return { kind: "processed", results: [], error: error?.message || "Unable to read the product catalog." };
-
-  const products = allProducts as Product[];
-  const results: BulkSyncResult[] = [];
-
-  for (const raw of products) {
-    const issues = checkProductForMerchant(raw, store);
-    if (hasBlockingIssues(issues)) {
-      const reason = issues
-        .filter((issue) => issue.severity === "error")
-        .map((issue) => issue.message)
-        .join(" ");
-
-      await supabaseAdmin
-        .from("products")
-        .update({ google_sync_status: "error", google_sync_error: reason })
-        .eq("id", raw.id)
-        .eq("store_id", store.id);
-
-      results.push({ productId: raw.id, name: raw.name, status: "skipped", error: reason });
-      continue;
-    }
-
-    const outcome = await syncSingleProduct(store, raw);
-    await sleep(BULK_SYNC_DELAY_MS);
-    results.push({
-      productId: raw.id,
-      name: raw.name,
-      status: outcome.success ? "synced" : "failed",
-      error: outcome.error,
-    });
-  }
-
-  revalidatePath("/dashboard/products");
-  return { kind: "processed", results };
+  const report = await syncAllProductsToGoogle({ productIds: [productId] });
+  const result = report.results[0];
+  if (result?.status === "synced") return { success: true };
+  return { success: false, error: report.error || result?.error || "Could not sync this product." };
 }

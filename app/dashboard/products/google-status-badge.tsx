@@ -24,7 +24,7 @@ const STATUS_CONFIG: Record<
     icon: <MinusCircle className="h-4 w-4 shrink-0 text-muted-foreground" />,
     title: "Not synced to Google",
     description: "This product has never been pushed to Google Merchant Center. It won't appear in Google Shopping until you sync it.",
-    action: 'Click the sync icon (↻) on this row to push it now, or use "Sync All" to push all products at once.',
+    action: 'Use the sync icon on this row, or select products and choose "Sync to Google Merchant" under "Manage selected".',
   },
   pending: {
     label: "pending",
@@ -84,7 +84,7 @@ interface Props {
 }
 
 export function GoogleStatusBadge({ status, error }: Props) {
-  const cfg = STATUS_CONFIG[status];
+  const cfg = STATUS_CONFIG[status] ?? STATUS_CONFIG.not_synced;
   const known = status === "error" && error ? matchKnown(error) : null;
 
   const [aiResult, setAiResult] = useState<{ explanation: string; action: string } | null>(null);

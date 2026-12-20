@@ -25,7 +25,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
 } }).outputText;
 
-function fixture(fields = german) {
+function fixture(fields = german, requestError) {
   const requests = [];
   const reads = [];
   const authCalls = [];
@@ -48,6 +48,7 @@ function fixture(fields = german) {
         authCalls.push(true);
         return { request: async (call) => {
           requests.push(call);
+          if (requestError) throw requestError;
           return { data: { name: call.data?.contentLanguage } };
         } };
       },
@@ -87,6 +88,28 @@ test("other stores keep source plus opted-in locales, their configured market an
   assert.deepEqual(requests.map(({ data }) => [data.contentLanguage, data.feedLabel, data.productAttributes.link]), [
     ["en", "DE", "https://24kariv.com/product/steel-watch"], ["de", "DE", "https://24kariv.com/de/product/stahluhr"],
   ]);
+});
+
+test("shared Google permission and quota errors stop before trying other languages", async () => {
+  const other = { ...store, id: "other-store", google_feed_labels: ["DE"], google_push_locales: ["de"] };
+  for (const status of [401, 403, 429]) {
+    const { api, requests } = fixture(german, { response: { status } });
+    await assert.rejects(api.upsertGoogleProduct(other, product), err =>
+      err instanceof api.GoogleMerchantConfigError && /denied access|request limit/.test(err.message));
+    assert.equal(requests.length, 1);
+  }
+});
+
+test("Merchant submissions share the group deadline and never start after it expires", async () => {
+  const other = { ...store, id: "other-store", google_feed_labels: ["DE"], google_push_locales: ["de"] };
+  const { api, requests } = fixture();
+  const stop = new AbortController();
+  await api.upsertGoogleProduct(other, product, null, stop.signal);
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(call => call.signal === stop.signal));
+  stop.abort();
+  await assert.rejects(api.upsertGoogleProduct(other, product, null, stop.signal), { name: "AbortError" });
+  assert.equal(requests.length, 2);
 });
 
 test("other stores can still remove their configured API offers", async () => {

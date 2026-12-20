@@ -378,9 +378,11 @@ const COMBO_DELAY_MS = 80;
 export async function upsertGoogleProduct(
   store: Store,
   product: Product,
-  productType?: string | null
+  productType?: string | null,
+  signal?: AbortSignal
 ) {
   requireMerchantApiStore(store);
+  signal?.throwIfAborted();
   const combos = getMarketLocaleCombos(store);
   if (!combos.length) {
     throw new GoogleMerchantConfigError("Configure a delivery market before syncing to Google.");
@@ -393,20 +395,32 @@ export async function upsertGoogleProduct(
   const results: { market: string; locale: string; name?: string; error?: string }[] = [];
 
   for (const { market: feedLabel, locale } of combos) {
+    signal?.throwIfAborted();
     try {
       const text = textByLocale.get(locale);
       if (!text) {
         throw new GoogleMerchantValidationError(`Missing ${locale} product title or description translation. Complete the translation before syncing.`);
       }
       const body = await buildProductInput(store, product, locale, feedLabel, text, productType);
+      signal?.throwIfAborted();
       const res = await client.request({
         url: `${MERCHANT_API_BASE}/accounts/${accountId}/productInputs:insert?dataSource=${encodeURIComponent(dataSource)}`,
         method: "POST",
         data: body,
         timeout: 25000,
+        signal,
       });
       results.push({ market: feedLabel, locale, name: (res.data as { name: string }).name });
     } catch (err) {
+      signal?.throwIfAborted();
+      // Account-wide failures should pause the queue, not mark every product as rejected.
+      const status = (err as { response?: { status?: number } } | null)?.response?.status;
+      if (status === 401 || status === 403) {
+        throw new GoogleMerchantConfigError("Google denied access. Check the Merchant Center account, data source and service account permissions before retrying.");
+      }
+      if (status === 429) {
+        throw new GoogleMerchantConfigError("Google's request limit was reached. Wait before retrying the remaining products.");
+      }
       const message = err instanceof Error ? err.message : String(err);
       results.push({ market: feedLabel, locale, error: message });
     }

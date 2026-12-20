@@ -56,3 +56,25 @@ test("selecting a whole page offers an explicit catalog-wide selection and a sep
   selectedIds.delete("b");
   assert.equal(controls().filter((node) => node.props.onClick).length, 1);
 });
+
+test("Manage selected syncs only the selected IDs, including selections across pages", () => {
+  const calls = [];
+  const selection = {
+    selectedIds: new Set(["variant", "another-page"]), isPending: false,
+    sync: { running: false, disabled: false, start: ids => calls.push(ids) },
+  };
+  const option = () => elements(BulkProductControls({
+    selection, pageIds: ["variant", "other"], allIds: ["variant", "other", "another-page"],
+  })).find(node => node.props.onSelect && Array.isArray(node.props.children) &&
+      node.props.children.some(child => typeof child === "string" && child.includes("Sync to Google Merchant")));
+  assert.equal(option().props.disabled, false);
+  option().props.onSelect();
+  assert.deepEqual(calls, [["variant", "another-page"]]);
+  selection.isPending = true;
+  assert.equal(option().props.disabled, true);
+  selection.isPending = false;
+  selection.sync.disabled = true;
+  assert.equal(option().props.disabled, true);
+  selection.sync = null;
+  assert.equal(option(), undefined);
+});

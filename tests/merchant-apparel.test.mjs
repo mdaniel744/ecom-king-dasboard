@@ -9,6 +9,7 @@ import * as apparel from "../lib/merchant-apparel.ts";
 import * as karivPricing from "../lib/kariv-listing-pricing.mjs";
 import * as merchantLocales from "../lib/merchant-locales.ts";
 import * as identifiers from "../lib/product-identifiers.ts";
+import * as merchantQueue from "../lib/merchant-sync-queue.ts";
 
 const require = createRequire(import.meta.url);
 const store = { id: "00000000-0000-4000-8000-000000000001", name: "Apparel Store", domain: "store.example",
@@ -175,6 +176,7 @@ function productSaveFixture(currentStore = store) {
     "@/lib/validation": validation,
     "@/lib/product-identifiers": identifiers,
     "@/lib/product-seo-store": {},
+    "@/lib/merchant-sync-queue": merchantQueue,
     "@/lib/bulk-product-management": loadModule("../lib/bulk-product-management.ts", {}),
     "@/lib/action-result": { ok: () => ({ success: true }), toActionResult: error => ({ success: false, fieldErrors: error.fieldErrors }) },
     "@/lib/translate": { TranslationError: class extends Error {} },
