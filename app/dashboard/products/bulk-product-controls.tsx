@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, ChevronDown, FilePenLine, Trash2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, FilePenLine, RefreshCw, Trash2 } from "lucide-react";
+import { useMerchantSync } from "./bulk-sync-button";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,17 +14,15 @@ import { manageProductSelection, type BulkProductOperation } from "@/lib/bulk-pr
 
 export function useBulkProductManagement(productIds: string[], familyId?: string) {
   const router = useRouter();
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const sync = useMerchantSync();
+  const [selection, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [isPending, startTransition] = useTransition();
   const busy = useRef(false);
 
-  useEffect(() => {
-    const available = new Set(productIds);
-    setSelectedIds((current) => {
-      const remaining = [...current].filter((id) => available.has(id));
-      return remaining.length === current.size ? current : new Set(remaining);
-    });
-  }, [productIds]);
+  // Never submit a stale ID, even on the first render after a catalog refresh.
+  const available = useMemo(() => new Set(productIds), [productIds]);
+  const selectedIds = useMemo(() => new Set([...selection].filter(id => available.has(id))),
+    [selection, available]);
 
   function select(ids: string[], checked: boolean) {
     if (busy.current) return;
@@ -66,7 +65,7 @@ export function useBulkProductManagement(productIds: string[], familyId?: string
       }
     });
   }
-  return { selectedIds, select, run, isPending };
+  return { selectedIds, select, run, isPending: isPending || !!sync?.running, sync };
 }
 
 export function SelectionCheckbox({ ids, selection, label }: {
@@ -95,7 +94,7 @@ export function BulkProductControls({ selection, pageIds, allIds, paginated = fa
   allIds: string[];
   paginated?: boolean;
 }) {
-  const { selectedIds, isPending, run } = selection;
+  const { selectedIds, isPending, run, sync } = selection;
   const scope = paginated ? "Select page" : "Select all";
   const pageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
 
@@ -109,11 +108,16 @@ export function BulkProductControls({ selection, pageIds, allIds, paginated = fa
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="outline" size="sm" disabled={!selectedIds.size || isPending}>
-            {isPending ? "Updating…" : "Manage selected"}
+            {sync?.running ? "Syncing…" : isPending ? "Updating…" : "Manage selected"}
             <ChevronDown className="ml-1.5 h-3.5 w-3.5" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-48">
+        <DropdownMenuContent align="start" className="w-56">
+          {sync && (
+            <DropdownMenuItem disabled={sync.disabled || isPending} onSelect={() => sync.start([...selectedIds])}>
+              <RefreshCw /> Sync to Google Merchant
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={() => run("active")}><CheckCircle2 /> Make active</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => run("draft")}><FilePenLine /> Move to draft</DropdownMenuItem>
           <DropdownMenuSeparator />

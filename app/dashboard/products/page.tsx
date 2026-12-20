@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { getCurrentStore } from "@/lib/get-current-store";
 import { readCatalogRows, summarizeCatalogProduct, type CatalogProduct } from "@/lib/catalog-queries";
-import { BulkSyncButton } from "@/app/dashboard/products/bulk-sync-button";
+import { BulkSyncButton, MerchantSyncProvider } from "@/app/dashboard/products/bulk-sync-button";
 import { StoreReadinessBanner } from "@/app/dashboard/products/store-readiness-banner";
 import { AddProductMenu } from "@/app/dashboard/products/add-product-menu";
 import { ProductTransferMenu } from "@/app/dashboard/products/product-transfer-menu";
@@ -70,12 +70,12 @@ export default async function ProductsPage({
   const usesXmlFeed = isKarivMerchantStore(store);
 
   return (
-    <div>
+    <MerchantSyncProvider key={store.id} mode={usesXmlFeed ? "feed" : storeIssues.length ? "setup" : "api"}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold">All Products</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Select products to change their status or delete them. A family checkbox selects all
+            Select products to {usesXmlFeed ? "" : "sync to Google, "}change their status or delete them. A family checkbox selects all
             its variations. Expand the family to choose individual ones.
           </p>
         </div>
@@ -85,7 +85,7 @@ export default async function ProductsPage({
               <Link href="/dashboard/market/xml-feed-urls">XML feed</Link>
             </Button>
           ) : (
-            <BulkSyncButton disabled={storeIssues.length > 0} />
+            <BulkSyncButton productIds={productList.map(product => product.id)} />
           )}
           <ProductTransferMenu />
           <AddProductMenu />
@@ -103,6 +103,6 @@ export default async function ProductsPage({
         initialPage={initialPage}
         initialPageSize={initialPageSize}
       />
-    </div>
+    </MerchantSyncProvider>
   );
 }
