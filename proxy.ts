@@ -8,6 +8,7 @@ const publicRoutes = [
   "/sign-up(.*)",
   "/api/feeds(.*)",
   "/api/storefront/prices(.*)",
+  "/api/storefront/reviews/health",
   "/api/storefront/checkout(.*)",
   "/api/storefront/inquiries(.*)",
   // Called by Postgres triggers (pg_net), not signed-in users. Each endpoint
