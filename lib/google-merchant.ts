@@ -6,7 +6,7 @@ import type { Product, ProductCondition, Store } from "@/lib/types";
 import { checkProductForMerchant, hasBlockingIssues } from "@/lib/merchant-rules";
 import { stripHtml } from "@/lib/html";
 import { convertPriceForMarket } from "@/lib/market-pricing";
-import { defaultLocaleForMarket, getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
+import { defaultLocaleForMarket, getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore, OLBORG_STORE_ID } from "@/lib/merchant-locales";
 import { resolveProductMpn } from "@/lib/product-identifiers";
 import { merchantApparelApiAttributes } from "@/lib/merchant-apparel";
 import {
@@ -84,6 +84,13 @@ function getMarketLocaleCombos(store: Store): { market: string; locale: string }
   const sourceLocale = store.google_content_language || "en";
   const pushLocales = store.google_push_locales ?? [];
   const allLocales = getMerchantFeedLocales(store, Array.from(new Set([sourceLocale, ...pushLocales])));
+  if (store.id === OLBORG_STORE_ID) {
+    return markets.map(market => {
+      const [locale] = getMerchantFeedLocales(store, allLocales, market);
+      if (!locale) throw new GoogleMerchantConfigError("Enable the matching Merchant language for " + market + " before syncing.");
+      return { market, locale };
+    });
+  }
 
   if (markets.length === 1) {
     return allLocales.map((locale) => ({ market: markets[0], locale }));
@@ -272,7 +279,7 @@ export async function checkProductLinks(store: Store, product: Product): Promise
 
   const results: LinkCheckResult[] = [];
   for (const market of markets) {
-    for (const locale of locales) {
+    for (const locale of getMerchantFeedLocales(store, locales, market)) {
       const slug = textByLocale.get(locale)?.slug;
       const url = buildProductLink(store, product, locale, slug);
       const outcome = await fetchLinkStatus(url);

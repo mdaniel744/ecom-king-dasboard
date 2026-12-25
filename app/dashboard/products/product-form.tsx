@@ -55,7 +55,7 @@ import { stripHtml } from "@/lib/html";
 import { sanitizeHtml } from "@/lib/sanitize-html";
 import { slugify } from "@/lib/slug";
 import { cn } from "@/lib/utils";
-import { detectEnglishOrGerman } from "@/lib/product-content-language";
+import { detectEnglishOrGerman, olborgCopyLocale, OLBORG_STORE_ID } from "@/lib/product-content-language";
 import { updateMerchantApparel } from "@/lib/merchant-apparel";
 import { MerchantApparelFields } from "./merchant-apparel-fields";
 
@@ -120,6 +120,10 @@ export function ProductForm({
   const [name, setName] = useState(product?.name ?? "");
   const [contentLanguage, setContentLanguage] = useState(() => {
     if (!product || contentLanguageOptions.length === 0) return storeSourceLocale;
+    if (storeId === OLBORG_STORE_ID) {
+      const language = olborgCopyLocale(product.name) || olborgCopyLocale(product.description);
+      return language && contentLanguageOptions.includes(language) ? language : storeSourceLocale;
+    }
     const detected = detectEnglishOrGerman(
       [product.name, product.short_description, product.description].filter(Boolean).join(" ")
     ).locale;
@@ -438,7 +442,9 @@ export function ProductForm({
                   <div>
                     <Label htmlFor="content-language">Writing language</Label>
                     <p className="text-xs text-muted-foreground">
-                      Language used in the title and descriptions on this form.
+                      {storeId === OLBORG_STORE_ID
+                        ? "German copy is translated to Polish before saving. The original is used for Germany."
+                        : "Language used in the title and descriptions on this form."}
                     </p>
                   </div>
                   <input type="hidden" name="content_language" value={contentLanguage} />

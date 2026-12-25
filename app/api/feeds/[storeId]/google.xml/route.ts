@@ -81,11 +81,11 @@ async function generateFeed(request: Request, storeId: string) {
     });
   }
 
-  const allowedLocales = getMerchantFeedLocales(store, [
-    store.google_content_language, ...(store.enabled_locales ?? []), ...(store.google_push_locales ?? []),
-  ]).map((value) => value.trim().toLowerCase());
   const allowedMarkets = getMerchantFeedMarkets(store).map((value) => value.trim().toUpperCase());
   const market = (searchParams.get("market") || allowedMarkets[0] || "").trim().toUpperCase();
+  const allowedLocales = getMerchantFeedLocales(store, [
+    store.google_content_language, ...(store.enabled_locales ?? []), ...(store.google_push_locales ?? []),
+  ], market).map((value) => value.trim().toLowerCase());
   const locale = (searchParams.get("locale") || allowedLocales[0] || "").trim().toLowerCase();
   if (!allowedLocales.includes(locale) || !allowedMarkets.includes(market) ||
       (kariv && (searchParams.getAll("locale").length > 1 || searchParams.getAll("market").length > 1))) {

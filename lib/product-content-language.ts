@@ -1,7 +1,7 @@
 import type { Store } from "@/lib/types";
-import { KARIV_GLAMOUR_STORE_ID } from "./tenant-ids.js";
+import { KARIV_GLAMOUR_STORE_ID, OLBORG_STORE_ID } from "./tenant-ids.js";
 
-export { KARIV_GLAMOUR_STORE_ID };
+export { KARIV_GLAMOUR_STORE_ID, OLBORG_STORE_ID };
 export const KARIV_TRANSLATION_PROTECTED_PRODUCT_IDS = new Set([
   "7375cbf5-5588-4ca9-bd16-baae4be6a0e5",
   "abb40274-aa40-44d7-93d3-6e93c552c51b",
@@ -77,9 +77,23 @@ export function usesKarivProductLanguagePolicy(store: Pick<Store, "id">) {
   return store.id === KARIV_GLAMOUR_STORE_ID;
 }
 
+// Shared model names and RAL codes are neutral. Identify the writing language
+// from container terminology, including short titles in older import files.
+export function olborgCopyLocale(value: string | null | undefined) {
+  const text = plainText(value).toLowerCase();
+  const pl = /\bkontener(?:a|y|ów|ze)?\b|\bstóp|\bstopow[ay]|\bdrzwi|\bużywany|\bładowność/u.test(text);
+  const de = /\bfu(?:ß|ss)|\bseecontainer|\blagercontainer|\bdoppeltür|\bgebraucht|\bversandcontainer/u.test(text);
+  if (pl) return "pl";
+  if (de || detectEnglishOrGerman(text).locale === "de") return "de";
+  return null;
+}
+
 export function configuredProductContentLocales(
   store: Pick<Store, "id" | "google_content_language" | "enabled_locales">
 ) {
+  if (store.id === OLBORG_STORE_ID && store.google_content_language === "pl") {
+    return ["pl", ...(store.enabled_locales?.includes("de") ? ["de"] : [])];
+  }
   if (!usesKarivProductLanguagePolicy(store)) return [];
   return [...new Set([store.google_content_language, ...(store.enabled_locales ?? [])])]
     .map((locale) => locale.trim().toLowerCase())
@@ -96,6 +110,12 @@ export function resolveIncomingProductLocale({
   fields: Partial<ProductContentValues>;
 }) {
   const sourceLocale = store.google_content_language.trim().toLowerCase() || "en";
+  if (store.id === OLBORG_STORE_ID && sourceLocale === "pl" && store.enabled_locales?.includes("de")) {
+    // The dashboard defaults to Polish, even when an operator pastes a German listing.
+    if (declaredLocale?.trim().toLowerCase() === "de") return "de";
+    return olborgCopyLocale(fields.name) ||
+      olborgCopyLocale([fields.short_description, fields.description].join(" ")) || sourceLocale;
+  }
   if (!usesKarivProductLanguagePolicy(store)) return sourceLocale;
 
   const allowed = new Set(configuredProductContentLocales(store));

@@ -11,6 +11,7 @@ import { isValidMerchantGtin } from "@/lib/product-identifiers";
 import { prepareProductSeo, saveProductSeo } from "@/lib/product-seo-store";
 import {
   upsertGoogleProduct,
+  getTranslationsByLocaleBatch,
   GoogleMerchantConfigError,
   GoogleMerchantValidationError,
 } from "@/lib/google-merchant";
@@ -21,11 +22,12 @@ import { validate, validateId, ValidationError } from "@/lib/validation";
 import { merchantApparelIssues, updateMerchantApparel, type MerchantApparelField } from "@/lib/merchant-apparel";
 import { ok, toActionResult, type ActionResult } from "@/lib/action-result";
 import { convertPriceForMarket, CurrencyConversionError } from "@/lib/market-pricing";
-import { getStoreMarketPricing, isKarivMerchantStore } from "@/lib/merchant-locales";
+import { getStoreMarketPricing, isKarivMerchantStore, OLBORG_STORE_ID } from "@/lib/merchant-locales";
 import { buildMerchantProductType } from "@/lib/merchant-product-type";
 import { TranslationError } from "@/lib/translate";
 import {
   prepareProductContentForSave,
+  hasGermanSourceCopy,
   changedProductContentFields,
   productContentValues,
   saveIncomingProductTranslations,
@@ -403,6 +405,28 @@ export async function manageCatalogProducts(input: BulkProductInput): Promise<Ac
     const { operation, productIds, familyId } = validate(bulkCatalogActionSchema, input);
     const store = await getCurrentStore();
     const products = supabaseAdmin.from("products");
+    if (operation === "active" && store.id === OLBORG_STORE_ID) {
+      let selected = products.select("*").eq("store_id", store.id).in("id", productIds);
+      if (familyId) selected = selected.eq("family_id", familyId);
+      const { data, error } = await selected;
+      if (error) throw error;
+      const drafts = (data as Product[]).filter(product => product.status !== "active");
+      if (drafts.some(hasGermanSourceCopy)) {
+        throw new ValidationError("Open and save the German drafts with German as the writing language to create their Polish copy before activation.");
+      }
+      const translations = await getTranslationsByLocaleBatch(store, drafts, ["de"]);
+      for (const product of drafts) {
+        const german = translations.get(product.id)?.get("de");
+        if (german && (!product.short_description || german.short_description)) continue;
+        const result = await syncProductTranslations(store, product, { onlyMissing: true });
+        if (result.failures.length) throw new ValidationError("German translation failed. Retry translation before activating " + product.name);
+      }
+      const checked = await getTranslationsByLocaleBatch(store, drafts, ["de"]);
+      if (drafts.some(product => {
+        const german = checked.get(product.id)?.get("de");
+        return !german || (product.short_description && !german.short_description);
+      })) throw new ValidationError("Complete the missing German translations before activating these products.");
+    }
     if (operation === "active" && isKarivMerchantStore(store)) {
       let selected = products.select("currency, status").eq("store_id", store.id).in("id", productIds);
       if (familyId) selected = selected.eq("family_id", familyId);

@@ -1,5 +1,6 @@
 import type { Store } from "@/lib/types";
-import { KARIV_GLAMOUR_STORE_ID } from "./tenant-ids.js";
+import { KARIV_GLAMOUR_STORE_ID, OLBORG_STORE_ID } from "./tenant-ids.js";
+export { OLBORG_STORE_ID };
 
 // Curated subsets of Google Merchant's supported content languages and
 // target countries (feed labels). Not exhaustive — Google supports more —
@@ -156,7 +157,10 @@ export function isKarivMerchantStore(store: Pick<Store, "id">): boolean {
   return store.id === KARIV_GLAMOUR_STORE_ID;
 }
 
-export function getMerchantFeedLocales(store: Pick<Store, "id">, locales: string[]): string[] {
+export function getMerchantFeedLocales(store: Pick<Store, "id">, locales: string[], market?: string): string[] {
+  if (store.id === OLBORG_STORE_ID && market) {
+    return locales.filter(locale => locale.trim().toUpperCase() === market);
+  }
   return isKarivMerchantStore(store) ? ["de"] : locales;
 }
 

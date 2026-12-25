@@ -22,13 +22,13 @@ test("fresh AI-written fields are unsaved sources, not missing source text", () 
   }
 });
 
-function workflowFixture(supabaseAdmin = {}) {
+function workflowFixture(supabaseAdmin = {}, translateText) {
   const calls = [];
   const imports = {
     "./kariv-merchant-text-origin.ts": merchantOrigin,
     "server-only": {},
     "@/lib/supabase-admin": { supabaseAdmin },
-    "@/lib/translate": {},
+    "@/lib/translate": { translateText, TranslationError: Error },
     "@/lib/product-content-language": contentLanguage,
     "@/lib/translation-sync": { syncTranslations: async (args) => { calls.push(args); return { failures: [] }; } },
   };
@@ -40,6 +40,33 @@ function workflowFixture(supabaseAdmin = {}) {
   }, module, module.exports);
   return { ...module.exports, calls };
 }
+
+test("Olborg translates German uploads before saving Polish source fields and keeps German originals", async () => {
+  const store = { id: contentLanguage.OLBORG_STORE_ID, google_content_language: "pl", enabled_locales: ["de"] };
+  const german = { name: "20 Fuß High Cube Seecontainer", short_description: "Blauer Seecontainer",
+    description: "<p>Der Container ist neu.</p>", google_title: "20 Fuß Container RAL 5010" };
+  const polish = { name: "Kontener morski 20 stóp High Cube", short_description: "Niebieski kontener",
+    description: "<p>Kontener jest nowy.</p>", google_title: "Kontener 20 stóp RAL 5010" };
+  const workflow = workflowFixture({}, async (call) => {
+    assert.equal(call.sourceLocale, "de");
+    assert.equal(call.targetLocale, "pl");
+    assert.equal(call.isHtml, call.fieldRole === "description");
+    return polish[call.fieldRole];
+  });
+  assert.deepEqual(contentLanguage.configuredProductContentLocales(store), ["pl", "de"]);
+  for (const declaredLocale of [null, "pl", "de"]) {
+    const result = await workflow.prepareProductContentForSave({ store, declaredLocale, fields: german });
+    assert.deepEqual(result.primary, polish);
+    assert.deepEqual(result.incomingTranslations, Object.entries(german).map(([fieldName, value]) => ({ fieldName, value, locale: "de" })));
+  }
+  const native = await workflow.prepareProductContentForSave({ store, fields: polish });
+  assert.deepEqual(native.primary, polish);
+  assert.deepEqual(native.incomingTranslations, []);
+  await assert.rejects(workflowFixture({}, async ({ text }) => text)
+    .prepareProductContentForSave({ store, fields: german }), /Missing Polish translation/);
+  assert.equal(workflow.hasGermanSourceCopy(german), true);
+  assert.equal(workflow.hasGermanSourceCopy(polish), false);
+});
 
 test("Kariv saves exact accepted AI text with its field and locale, independently of human-reviewed translations", async () => {
   const writes = [];

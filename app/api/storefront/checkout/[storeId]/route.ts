@@ -1,4 +1,5 @@
 import { isKarivEligible } from "@/lib/kariv-gmc-policy";
+import { OLBORG_STORE_ID } from "@/lib/tenant-ids";
 import { readKarivTransactionalListings } from "@/lib/kariv-transactional-listings";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -181,6 +182,7 @@ export async function POST(
   const store = storeData as PricingStore;
 
   const kariv = isKarivMerchantStore(store);
+  const olborg = store.id === OLBORG_STORE_ID;
   const orderLocale = kariv ? "de" : parsed.data.locale;
   const configuredMarkets = getStoreMarkets(store);
   if (parsed.data.market && !configuredMarkets.includes(parsed.data.market)) {
@@ -211,9 +213,7 @@ export async function POST(
   }
 
   // This public route cannot trust a delivery charge calculated in a browser.
-  // Until server-managed delivery rules are connected, accept only free/zero
-  // delivery here. Kariv's deployed server checkout may continue writing its
-  // own trusted final order snapshot directly.
+  // Olborg's rates are applied below, once per order.
   if ((parsed.data.shippingAmount ?? 0) !== 0) {
     return json(
       {
@@ -276,7 +276,7 @@ export async function POST(
       const product = productsById.get(item.productId)!;
       const listing = listings?.get(product.id);
       const price = product.price!;
-      const sourcePrice = listing
+      const sourcePrice = listing || olborg
         ? (product.sale_price != null && product.sale_price > 0 && product.sale_price < price ? product.sale_price : price)
         : product.sale_price ?? price;
       const converted = converter.convert(sourcePrice, product.currency);
@@ -284,7 +284,9 @@ export async function POST(
       const lineSubtotal = listing
         ? Math.round(gross / (1 + converter.vatRate / 100) * 100) / 100
         : Math.round(converted.netAmount * item.quantity * 100) / 100;
-      const lineTaxAmount = listing
+      // Olborg's published gross unit price includes VAT before FX rounding.
+      // Keep the quoted net as well and allocate the difference to line VAT.
+      const lineTaxAmount = listing || olborg
         ? Math.round((gross - lineSubtotal) * 100) / 100
         : Math.round(lineSubtotal * (converter.vatRate / 100) * 100) / 100;
       return {
@@ -320,10 +322,14 @@ export async function POST(
         0
       ) * 100
     ) / 100;
+    // Fixed, VAT-inclusive delivery per order. Never take a browser-supplied charge.
+    const deliveryGross = !olborg ? 0
+      : market === "PL" && converter.currency === "PLN" ? 1380
+      : market === "DE" && converter.currency === "EUR" ? 530 : 0;
+    const shippingAmount = Math.round(deliveryGross / (1 + converter.vatRate / 100) * 100) / 100;
     const taxAmount = Math.round(
-      lineItems.reduce((sum, item) => sum + (item.line_tax_amount ?? 0), 0) * 100
+      lineItems.reduce((sum, item) => sum + (item.line_tax_amount ?? 0), deliveryGross - shippingAmount) * 100
     ) / 100;
-    const shippingAmount = Math.round((parsed.data.shippingAmount ?? 0) * 100) / 100;
     const totalAmount = Math.round((subtotal + taxAmount + shippingAmount) * 100) / 100;
 
     const { data: order, error: insertError } = await supabaseAdmin

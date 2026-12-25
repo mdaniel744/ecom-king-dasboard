@@ -1,9 +1,11 @@
 import "server-only";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { translateText } from "@/lib/translate";
+import { translateText, TranslationError } from "@/lib/translate";
 import { syncTranslations, type TranslationSyncSummary } from "@/lib/translation-sync";
 import {
   PRODUCT_CONTENT_FIELDS,
+  OLBORG_STORE_ID,
+  olborgCopyLocale,
   resolveIncomingProductLocale,
   usesKarivProductLanguagePolicy,
   type ProductContentField,
@@ -25,6 +27,11 @@ export type PreparedProductContent = {
   incomingTranslations: IncomingTranslation[];
 };
 
+export function hasGermanSourceCopy(product: Partial<ProductContentValues>) {
+  return [product.name, product.description, product.short_description, product.google_title, product.google_description]
+    .some(value => olborgCopyLocale(value) === "de");
+}
+
 export function productContentValues(product: Pick<Product, ProductContentField>): ProductContentValues {
   return Object.fromEntries(
     PRODUCT_CONTENT_FIELDS.map((field) => [field, product[field] ?? null])
@@ -42,11 +49,8 @@ export function changedProductContentFields(
 }
 
 /**
- * Kariv's primary product columns follow the tenant's configured source
- * language (English). If an operator explicitly writes/imports in an enabled
- * target language, translate that content back to English before mutating
- * the product row and preserve the operator's original target-language copy.
- * Other tenants retain the existing source-language behaviour unchanged.
+ * Translate an enabled writing language into the configured source language
+ * before saving. Preserve the original target-language copy for that market.
  */
 export async function prepareProductContentForSave({
   store,
@@ -63,11 +67,18 @@ export async function prepareProductContentForSave({
 }): Promise<PreparedProductContent> {
   const sourceLocale = store.google_content_language.trim().toLowerCase() || "en";
   const actualLocale = resolveIncomingProductLocale({ store, declaredLocale, fields });
-  if (!usesKarivProductLanguagePolicy(store)) {
+  const olborg = store.id === OLBORG_STORE_ID;
+  if (!usesKarivProductLanguagePolicy(store) && !olborg) {
     return { actualLocale, primary: fields, incomingTranslations: [] };
   }
+  if (olborg) {
+    for (const key of ["name", "description", "short_description", "google_title", "google_description"] as const) {
+      const language = olborgCopyLocale(fields[key]);
+      if (language && language !== actualLocale) throw new TranslationError("Check the writing language of " + key);
+    }
+  }
   if (actualLocale === sourceLocale) {
-    const incomingTranslations = editorForm ? editorOriginRows(editorForm, fields, fields, actualLocale, sourceLocale) : [];
+    const incomingTranslations = editorForm && !olborg ? editorOriginRows(editorForm, fields, fields, actualLocale, sourceLocale) : [];
     return { actualLocale, primary: fields, incomingTranslations };
   }
 
@@ -86,10 +97,13 @@ export async function prepareProductContentForSave({
       isHtml: fieldName === "description",
       preserveListingVoice: fieldName === "description",
     });
+    if (olborg && (!primary[fieldName]?.trim() || olborgCopyLocale(primary[fieldName]) === "de")) {
+      throw new TranslationError("Missing Polish translation for " + fieldName);
+    }
     incomingTranslations.push({ fieldName, locale: actualLocale, value });
   }
 
-  if (editorForm) incomingTranslations.push(...editorOriginRows(editorForm, fields, primary, actualLocale, sourceLocale));
+  if (editorForm && !olborg) incomingTranslations.push(...editorOriginRows(editorForm, fields, primary, actualLocale, sourceLocale));
   return { actualLocale, primary, incomingTranslations };
 }
 
