@@ -6,6 +6,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as karivLinks from "../lib/kariv-product-url.ts";
 import * as apparel from "../lib/merchant-apparel.ts";
+import * as apexOptions from "../lib/apex-options.ts";
 import * as karivPricing from "../lib/kariv-listing-pricing.mjs";
 import * as merchantLocales from "../lib/merchant-locales.ts";
 import * as identifiers from "../lib/product-identifiers.ts";
@@ -128,6 +129,7 @@ test("XML feed keeps the full catalog when a legacy product uses Women as its sa
     return query;
   } };
   const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
+    "@/lib/apex-options": apexOptions,
     "@/lib/kariv-feed-inventory": {},
     "@/lib/merchant-locales": merchantLocales,
     "@/lib/kariv-gmc-policy": {}, "@/lib/kariv-gmc-guard": {},

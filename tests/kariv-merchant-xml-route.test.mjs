@@ -8,6 +8,7 @@ import { SaxesParser } from "saxes";
 import * as locales from "../lib/merchant-locales.ts";
 import * as translations from "../lib/merchant-translations.ts";
 import * as apparel from "../lib/merchant-apparel.ts";
+import * as apexOptions from "../lib/apex-options.ts";
 import * as identifiers from "../lib/product-identifiers.ts";
 import * as html from "../lib/html.ts";
 import * as policy from "../lib/kariv-gmc-policy.ts";
@@ -71,6 +72,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
   }
   const reads = [];
   const imports = {
+    "@/lib/apex-options": apexOptions,
     "server-only": {}, "google-auth-library": {}, "@/lib/merchant-rules": {},
     "@/lib/merchant-api-client": {}, "@/lib/kariv-product-url": links, "@/lib/kariv-marketplace-dealers": dealers, "@/lib/kariv-merchant-offers": offers, "@/lib/kariv-public-inventory": inventory, "@/lib/kariv-gmc-policy": policy,
     "@/lib/kariv-gmc-guard": { karivGmcQuotaThreshold: () => guard.karivGmcQuotaThreshold(options.threshold) },
