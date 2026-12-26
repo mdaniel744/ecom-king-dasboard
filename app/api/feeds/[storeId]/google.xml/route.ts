@@ -1,3 +1,4 @@
+import { apexOptions, apexGtin, apexAttributes } from "@/lib/apex-options";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { buildProductLink, getTranslationsByLocaleBatch } from "@/lib/google-merchant";
 import { createMarketPriceConverter } from "@/lib/market-pricing";
@@ -92,6 +93,7 @@ async function generateFeed(request: Request, storeId: string) {
     return new Response("This language or delivery market is not configured for the store.", { status: 400, headers: ERROR_HEADERS });
   }
 
+  const apex = await apexOptions(storeId,store.domain,locale,market);
   const inventory = kariv ? await loadKarivFeedInventory(supabaseAdmin, storeId) : null;
   const products: Product[] = inventory?.products ?? [];
   for (let from = 0; !kariv; from += 500) {
@@ -163,7 +165,8 @@ async function generateFeed(request: Request, storeId: string) {
       return product;
     });
   } else {
-    const eligible = products.filter((p) => p.images?.length > 0);
+    const eligible = products.filter((p) => p.images?.length > 0 && (!apex || apex.has(p.id)));
+    if (apex && !eligible.length) throw new Error("Apex Relay inventory did not match the feed");
     const translations = await getTranslationsByLocaleBatch(store as Store, eligible, [locale]);
     for (const p of eligible) {
       const fields = translations.get(p.id)?.get(locale);
@@ -181,41 +184,51 @@ async function generateFeed(request: Request, storeId: string) {
 
   const items = translatedProducts.flatMap((p: Product) => {
       const text = feedText.get(p.id)!;
-      const link = buildProductLink(store as Store, p, locale, text.slug);
+      const variant = apex?.get(p.id);
+      if (variant && (variant.sku !== p.sku || p.currency !== "USD")) throw new Error("Apex Relay variant mismatch");
+      const link = variant ? "https://www.apexrelaysports.com" + variant.path : buildProductLink(store as Store, p, locale, text.slug);
       const offer = inventory?.offers.get(p.id);
-      const gtin = offer ? offer.identifiers.gtin : p.gtin;
-      const effectiveMpn = offer ? offer.identifiers.mpn : resolveProductMpn(p);
+      const gtin = variant ? apexGtin(p.gtin) : offer ? offer.identifiers.gtin : p.gtin;
+      const effectiveMpn = variant ? (p.mpn?.trim() && p.mpn.trim() !== p.sku ? p.mpn.trim() : variant.mpn) : offer ? offer.identifiers.mpn : resolveProductMpn(p);
       const brand = (p.brand_id && brands.get(p.brand_id)) || p.brand;
-      const identifierExists = offer ? offer.identifiers.identifierExists : (gtin || (brand && effectiveMpn)) ? "yes" : "no";
+      const identifierExists = variant ? undefined : offer ? offer.identifiers.identifierExists : (gtin || (brand && effectiveMpn)) ? "yes" : "no";
       const productType = breadcrumb(p.category_id);
+      const category = p.google_product_category || variant?.category;
+      const available = variant ? (variant.available && p.stock_quantity > 0) : p.status === "active";
+      const title = variant ? text.name.replace(/ · Size (Expiry \d{4}|Over The Head|Behind The Head|(?:Hytera|Motorola) .+)$/, " · $1") : text.name;
       const additionalImages = (p.images ?? []).slice(1, 10);
       const priceForFeed = (amount: number) => converter ? converter.convert(amount, p.currency) : { amount, currency: "EUR" };
       const marketPrice = priceForFeed(p.price!);
       if (kariv && Number(marketPrice.amount.toFixed(2)) <= 0) return [];
-      const sale = p.sale_price && (!kariv || (p.sale_price > 0 && p.sale_price < p.price!))
+      const sale = p.sale_price && ((!kariv && !variant) || (p.sale_price > 0 && p.sale_price < p.price!))
         ? priceForFeed(p.sale_price) : null;
       const marketSalePrice = sale && (!kariv || (Number(sale.amount.toFixed(2)) > 0 &&
         Number(sale.amount.toFixed(2)) < Number(marketPrice.amount.toFixed(2)))) ? sale : null;
 
+      if (variant && Math.round((marketSalePrice ?? marketPrice).amount * 100) !== variant.price)
+        throw new Error("Apex Relay price changed during export. Retry the feed.");
       return `
   <item>
     <g:id>${escapeXml(p.id)}</g:id>
     ${offer?.externalSellerId ? `<g:external_seller_id>${offer.externalSellerId}</g:external_seller_id>` : ""}
-    ${merchantTextXml("title", text.name, text.generatedTitle)}
+    ${merchantTextXml("title", title, text.generatedTitle)}
     ${merchantTextXml("description", text.description, text.generatedDescription)}
     ${!kariv || p.family_id ? `<g:item_group_id>${escapeXml(p.family_id ?? p.id)}</g:item_group_id>` : ""}
     ${kariv ? `<g:link>${escapeXml(link)}</g:link>` : `<link>${escapeXml(link)}</link>`}
     ${productType ? `<g:product_type>${cdata(productType)}</g:product_type>` : ""}
-    ${p.google_product_category ? `<g:google_product_category>${cdata(p.google_product_category)}</g:google_product_category>` : kariv ? "" : "<g:google_product_category/>"}
+    ${category ? `<g:google_product_category>${cdata(category)}</g:google_product_category>` : kariv || variant ? "" : "<g:google_product_category/>"}
     <g:image_link>${escapeXml(p.images[0])}</g:image_link>
     <g:condition>${p.condition}</g:condition>
-    <g:availability>${p.status === "active" ? "in_stock" : "out_of_stock"}</g:availability>
+    <g:availability>${available ? "in_stock" : "out_of_stock"}</g:availability>
     <g:price>${escapeXml(formatPrice(marketPrice.amount, marketPrice.currency))}</g:price>
     ${marketSalePrice ? `<g:sale_price>${escapeXml(formatPrice(marketSalePrice.amount, marketSalePrice.currency))}</g:sale_price>` : ""}
     ${gtin ? `<g:gtin>${escapeXml(gtin)}</g:gtin>` : ""}
-    ${effectiveMpn ? `<g:mpn>${escapeXml(effectiveMpn)}</g:mpn>` : kariv ? "" : "<g:mpn/>"}
+    ${effectiveMpn ? `<g:mpn>${escapeXml(effectiveMpn)}</g:mpn>` : kariv || variant ? "" : "<g:mpn/>"}
     ${brand ? `<g:brand>${escapeXml(brand)}</g:brand>` : ""}
-    ${merchantApparelXml(offer?.apparel ?? p.attributes)}
+    ${merchantApparelXml(variant ? apexAttributes(p.attributes,variant) : offer?.apparel ?? p.attributes)}
+    ${variant?.size ? `<g:size>${escapeXml(variant.size)}</g:size>` : ""}
+    ${variant?.system ? `<g:size_system>${escapeXml(variant.system)}</g:size_system>` : ""}
+    ${variant ? `<g:shipping_label>${escapeXml(variant.shipping)}</g:shipping_label>` : ""}
     <g:canonical_link>${escapeXml(link)}</g:canonical_link>
     ${additionalImages.map((img: string) => `<g:additional_image_link>${escapeXml(img)}</g:additional_image_link>`).join("\n    ")}
     ${identifierExists ? `<g:identifier_exists>${identifierExists}</g:identifier_exists>` : ""}
@@ -252,7 +265,7 @@ ${items.join("")}
 </rss>`;
 
   // A single pasted control character in a description can invalidate the entire RSS file.
-  const safeXml = kariv ? xmlCharacters(xml) : xml;
+  const safeXml = kariv || apex ? xmlCharacters(xml) : xml;
   return new Response(safeXml, {
     status: 200,
     headers: {
