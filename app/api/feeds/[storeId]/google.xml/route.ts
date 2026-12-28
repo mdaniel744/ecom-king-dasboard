@@ -271,7 +271,7 @@ ${items.join("")}
     headers: {
       "Content-Type": "application/xml; charset=utf-8",
       "Content-Language": locale,
-      ...(kariv && { "X-Kariv-Feed-Policy": "preserve-published-v1" }),
+      ...(kariv && { "X-Kariv-Feed-Policy": "seller-checkout-v2" }),
       "Cache-Control": "no-store",
     },
   });

@@ -21,11 +21,48 @@ type Offer = {
   identifiers: ReturnType<typeof getKarivMerchantIdentifiers>; externalSellerId: string | null;
 };
 
+// A dealer approval is necessary but the public seller must also have a name.
+// An address in the company-name column does not identify the counterparty.
+function identifiableSeller(name: string) {
+  const value = name.normalize("NFKC").replace(/\s+/g, " ").trim();
+  return /\p{L}/u.test(value) && !/^(?:dealer|seller|händler|unknown|unbekannt|n\/a|test|placeholder)$/iu.test(value)
+    && !/^\d+[a-z]?\s+(?:quai|rue|avenue|boulevard|place|chemin|impasse|allée)\b/iu.test(value)
+    && !/\b43\s*,?\s*quai\s+perrache\b/iu.test(value)
+    && !/^\d{4,6}\s+\p{L}[\p{L} -]*$/u.test(value);
+}
+
+// Held until a dealer verifies the description against this particular watch.
+// A clean Google override cannot fix a conflicting landing page.
+const reviewListingIds = new Set([
+  "cacafa00-9e0f-40e9-b67e-57fe011aad36", // IW500107
+  "4cacce1b-7463-46c9-846a-b97e0841a87a", // Q622656J
+]);
+function needsCopyReview(id: string, ...values: string[]) {
+  return reviewListingIds.has(id.toLowerCase()) ||
+    values.some(value => /\bVP\s*:\s*\d|\uFFFD|â‚¬/iu.test(value));
+}
+
+const materials: Record<string, string> = {
+  "steel": "Stahl", "stainless steel": "Edelstahl", "white gold": "Weißgold",
+  "rose gold": "Roségold", "pink gold": "Roségold", "yellow gold": "Gelbgold",
+  "gold": "Gold", "titanium": "Titan", "ceramic": "Keramik", "platinum": "Platin",
+};
+const dialColors: Record<string, string> = {
+  black: "Schwarz", blue: "Blau", brown: "Braun", silver: "Silber", gray: "Grau", grey: "Grau",
+  white: "Weiß", green: "Grün", red: "Rot", yellow: "Gelb", orange: "Orange", purple: "Violett",
+  salmon: "Lachsfarben", pink: "Rosa", champagne: "Champagner", gold: "Gold",
+};
+
 function watchApparel(attributes: Product["attributes"]) {
   const fields = readMerchantApparel(attributes);
   const raw = new Map(Object.entries(attributes || {}).filter(([,value]) => typeof value === "string")
     .map(([key, value]) => [key.trim().toLowerCase().replace(/[\s_-]+/g, ""), value.trim()]));
-  fields.color = fields.color.trim() || raw.get("farbe") || raw.get("dialcolor") || raw.get("dialcolour") || raw.get("zifferblattfarbe") || "";
+  // The generic Material on imports may be the strap. Only report a known case.
+  const material = raw.get("casematerial") || raw.get("gehäusematerial") || "";
+  fields.material = Object.hasOwn(materials, material.toLowerCase()) ? materials[material.toLowerCase()] : material;
+  if (/^(?:unknown|unbekannt|n\/?a|none|nicht angegeben|platinium|[-–—]+)$/i.test(material)) fields.material = "";
+  const color = raw.get("dialcolor") || raw.get("dialcolour") || raw.get("zifferblattfarbe") || fields.color.trim() || raw.get("farbe") || "";
+  fields.color = Object.hasOwn(dialColors, color.toLowerCase()) ? dialColors[color.toLowerCase()] : color;
   const gender = fields.gender || raw.get("geschlecht")?.toLowerCase() || "";
   const genders: Record<string, string> = { herren: "male", damen: "female", männer: "male", frauen: "female" };
   fields.gender = genders[gender] ?? gender;
@@ -104,7 +141,6 @@ export function selectKarivOffers(
   brands: Map<string, string>,
   checkoutDealers: ReadonlySet<string>,
   account: ReturnType<typeof karivFeedAccount>,
-  preserve: (id: string) => boolean,
 ) {
   const { listings, skipped } = selectKarivPublicListings(products, rows, dealers, brands);
   const offers = new Map<string, Offer>();
@@ -120,15 +156,13 @@ export function selectKarivOffers(
     const apparel = watchApparel(product.attributes);
     const identifiers = getKarivMerchantIdentifiers(product, listing.brand);
     const missing: string[] = (["color", "gender", "age_group"] as const).filter(field => !apparel[field]);
-    const preserved = preserve(product.id);
-    if (!preserved && !checkoutDealers.has(listing.dealerId)) missing.push("checkout_unavailable");
+    if (!identifiableSeller(listing.dealerName)) missing.push("seller_identity");
+    if (!checkoutDealers.has(listing.dealerId)) missing.push("checkout_unavailable");
+    if (account.mode === "standard") missing.push("account_unconfirmed");
     const warnings: string[] = [];
     if (product.gtin && !isValidMerchantGtin(product.gtin)) warnings.push("invalid_gtin");
     if (typeof product.mpn === "string" && product.mpn.trim() && identifiers.mpn !== product.mpn.trim()) warnings.push("verify_mpn");
     if (identifiers.identifierExists === null) warnings.push("verify_identifiers");
-    const excluded = missing.length > 0 && !preserved;
-    if (missing.length || warnings.length) corrections.push({ id: product.id, title: publication.title, fields: [...missing, ...warnings], excluded });
-    if (excluded) { countSkip(skipped, missing[0]); continue; }
 
     // Explicit German Merchant overrides may differ from the display copy. A
     // stale translated override cannot resurrect a field cleared by the editor.
@@ -145,6 +179,12 @@ export function selectKarivOffers(
       ...listing, sourceLocale: "", productTitle_de: name, productDescription_de: descOverride,
     }).reason;
     const description = validOverride ? descOverride : merchantText(publication.description);
+    if (needsCopyReview(product.id, publication.title, merchantText(publication.description), name, description)) {
+      missing.push("copy_review");
+    }
+    const excluded = missing.length > 0;
+    if (missing.length || warnings.length) corrections.push({ id: product.id, title: publication.title, fields: [...missing, ...warnings], excluded });
+    if (excluded) { countSkip(skipped, missing[0]); continue; }
     const text = {
       name, description, short_description: null, slug: de.slug_de || "",
       generatedTitle: !!generated?.has((titleValid ? "google_title:" : "productTitle:") + name)

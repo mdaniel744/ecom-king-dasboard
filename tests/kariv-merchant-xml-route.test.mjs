@@ -25,6 +25,9 @@ import * as transactions from "../lib/kariv-transactional-listings.ts";
 import * as links from "../lib/kariv-product-url.ts";
 
 const require = createRequire(import.meta.url);
+// The default fixture models a confirmed single-seller account.
+process.env.KARIV_GMC_ACCOUNT_MODE = "single-seller";
+process.env.KARIV_GMC_SINGLE_SELLER_ID = "dealer";
 const otherId = "00000000-0000-4000-8000-000000000209";
 
 function loadModule(path, imports) {
@@ -85,7 +88,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
       return { select() { return this; }, gt(_, cursor) { after = cursor; return this; }, order() { return this; },
         async limit() { return options.fail === fn ? { error: new Error("Unavailable") } : {
           data: (options.readyDealers ?? ["dealer"]).filter(id => !after || id > after).sort()
-            .slice(0, options.cap || 500).map(dealer_user_id => ({dealer_user_id})),
+            .slice(0, options.cap || 500).map(dealer_user_id => ({dealer_user_id,policy_revision: options.revision ?? 1})),
         }; } };
     }, from(table) {
       reads.push(table);
@@ -251,7 +254,7 @@ test("configured account mode separates seller identity from offer identity and 
   process.env.KARIV_GMC_SINGLE_SELLER_ID = historicalId;
   assert.deepEqual(karivFeedAccount(), {mode:"standard",dealerId:null});
   const standard = await xml();
-  assert.deepEqual([...standard.matchAll(/<g:id>([^<]+)</g)].map(m => m[1]).sort(), ["second","watch"]);
+  assert.doesNotMatch(standard, /<item>/);
   assert.doesNotMatch(standard, /external_seller_id/);
   process.env.KARIV_GMC_ACCOUNT_MODE = "unconfirmed";
   assert.equal(karivFeedAccount().mode, "standard");
@@ -290,7 +293,7 @@ test("only German, active, available, priced and imaged watches survive a capped
   const { data: rows } = await db.from("translations").select().eq("entity_id", "watch").eq("locale", "de");
   const cases = {
     second: { images: ["invalid", "https://watches.example/main.jpg?a=1&b=2"], sale_price: 150,
-      brand_id: "brand", attributes: { ...product.attributes, Gender: "Herren", Material: "Stahl" } },
+      brand_id: "brand", attributes: { ...product.attributes, Gender: "Herren", "Case Material": "Stahl" } },
     sold: { status: "sold" }, reserved: { attributes: { Availability: "Reserved" } },
     draft: { status: "draft" }, archived: { status: "archived" }, zero: { stock_quantity: 0 },
     free: { price: 0 }, broken: { images: ["data:broken"] }, foreign: { currency: "CZK" }, untranslated: {},
@@ -501,26 +504,30 @@ test("complete snapshots withdraw all previous offers when German copy or eligib
   assert.doesNotMatch(await empty.text(), /<item>/);
 });
 
-test("published IDs survive unconfigured escrow, but still track prices, stock and seller approval", async () => {
+test("historical offers need checkout readiness and all required fields on every fetch", async () => {
   const held = "002c9afd-a71f-482f-a160-5c9e91a9d2e8";
-  const { db, request, reads } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, {readyDealers:[]});
+  const readyDealers = [];
+  const { db, request, reads } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, {readyDealers});
   const { data: watch } = await db.from("products").select().eq("id", "watch").single();
   await db.from("products").insert({...watch, id:held, slug:"bestehende-uhr", source_locale:"de", name:"Bestehende Uhr",
     description:"Diese mechanische Uhr hat ein blaues Zifferblatt und ein originales Stahlarmband.", attributes:{}});
   const xml = async () => {
     const res = await request();
     assert.equal(res.status, 200);
-    assert.equal(res.headers.get("X-Kariv-Feed-Policy"), "preserve-published-v1");
+    assert.equal(res.headers.get("X-Kariv-Feed-Policy"), "seller-checkout-v2");
     return res.text();
   };
-  const mixed = await xml();
-  assert.ok(mixed.includes(held) && !mixed.includes("<g:id>watch</g:id>"));
-  assert.ok(reads.includes("kariv_escrow_checkout_ready_dealers")); // new watch was checked
+  assert.doesNotMatch(await xml(), /<item>/);
   await db.from("products").update({status:"draft"}).eq("id","watch");
   reads.length = 0;
-  await db.from("products").update({price:120}).eq("id",held);
+  await db.from("products").update({price:120, attributes:watch.attributes}).eq("id",held);
+  assert.doesNotMatch(await xml(), /<item>/);
+  assert.ok(reads.includes("kariv_escrow_checkout_ready_dealers"));
+  readyDealers.push("dealer");
   assert.match(await xml(), /120\.00 EUR/);
-  assert.ok(!reads.includes("kariv_escrow_checkout_ready_dealers")); // existing feed needs no escrow
+  await db.from("products").update({attributes:{}}).eq("id",held);
+  assert.doesNotMatch(await xml(), /<item>/);
+  await db.from("products").update({attributes:watch.attributes}).eq("id",held);
   await db.from("products").update({stock_quantity:0}).eq("id",held);
   assert.doesNotMatch(await xml(), /<item>/);
   await db.from("products").update({stock_quantity:1}).eq("id",held);
@@ -536,4 +543,56 @@ test("other stores keep source and translated XML URLs", async () => {
   const czech = await request("?market=CZ&locale=cs");
   assert.equal(czech.headers.get("Content-Language"), "cs");
   assert.match(await czech.text(), /Český popis/);
+});
+
+test("a current approved business name and positive payment revision are mandatory", async () => {
+  const {db, request} = await fixture();
+  for (const company_name of ["43 Quai Perrache, 69002 Lyon", "9 rue de Paris", "Händler"]) {
+    await db.from("dealer_applications").update({company_name}).eq("id","dealer-approval");
+    const response = await request();
+    assert.equal(response.status, 200);
+    assert.doesNotMatch(await response.text(), /<item>|Perrache|dealer-approval/);
+  }
+  const invalid = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, {revision:0});
+  assert.equal((await invalid.request()).status,503);
+});
+
+test("only the case and dial supply watch facts when generic or bracelet fields disagree", async () => {
+  const {db, request} = await fixture();
+  const {data:watch} = await db.from("products").select().eq("id","watch").single();
+  for (const [material,label] of [["White Gold","Weißgold"],["Titanium","Titan"],["Ceramic","Keramik"],["",""]]) {
+    await db.from("products").update({attributes:{ ...watch.attributes, "Case Material":material, Material:"Steel",
+      "Bracelet Material":"Leather", "Dial Color":"Salmon", Color:"Brown"}}).eq("id","watch");
+    const xml = await (await request()).text();
+    assert.ok(xml.includes("<g:color>Lachsfarben</g:color>"));
+    assert.equal(xml.match(/<g:material>([^<]+)/)?.[1] ?? "",label);
+  }
+});
+
+test("holds apply only to the two disputed watches and leave other listings of the same reference eligible", async () => {
+  const {db, request} = await fixture();
+  const {data: watch} = await db.from("products").select().eq("id","watch").single();
+  for (const [id, reference_number] of [
+    ["cacafa00-9e0f-40e9-b67e-57fe011aad36","IW500107"],
+    ["4cacce1b-7463-46c9-846a-b97e0841a87a","Q622656J"],
+  ]) {
+    await db.from("products").insert({...watch, id, reference_number, slug:"zweite-"+reference_number.toLowerCase(),
+      source_locale:"de", name:"Uhr "+reference_number, description:"Diese Uhr hat ein blaues Zifferblatt und ein Lederarmband."});
+    await db.from("products").update({reference_number}).eq("id","watch");
+    await db.from("translations").update({value:"Deutsche Uhr " + reference_number})
+      .eq("entity_id","watch").eq("locale","de").eq("field_name","name");
+    const xml = await (await request()).text();
+    assert.deepEqual([...xml.matchAll(/<g:id>([^<]+)</g)].map(match => match[1]), ["watch"]);
+    assert.ok(xml.includes(reference_number));
+  }
+});
+
+test("conflicting landing copy stays excluded even with a clean German Merchant override", async () => {
+  const {db, request} = await fixture();
+  await db.from("products").update({google_description:"Available"}).eq("id","watch");
+  await db.from("translations").insert({store_id:KARIV_GLAMOUR_STORE_ID, entity_type:"product",entity_id:"watch",
+    locale:"de",field_name:"google_description",value:"Diese Uhr hat ein blaues Zifferblatt und ein originales Armband."});
+  await db.from("translations").update({value:"Diese Uhr hat ein blaues Zifferblatt und ein Lederarmband. VP: 14000"})
+    .eq("entity_id","watch").eq("locale","de").eq("field_name","description");
+  assert.doesNotMatch(await (await request()).text(), /<item>/);
 });

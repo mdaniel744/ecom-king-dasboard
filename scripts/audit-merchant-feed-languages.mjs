@@ -3,14 +3,13 @@ import nextEnv from "@next/env";
 import { SaxesParser } from "saxes";
 import { KARIV_GLAMOUR_STORE_ID } from "../lib/tenant-ids.js";
 import { isValidMerchantGtin } from "../lib/kariv-watch-identifiers.js";
-import { wasPublishedKarivOffer } from "../lib/kariv-published-offer-ids.mjs";
 
 const storeId = KARIV_GLAMOUR_STORE_ID;
 const base = process.argv.find((arg) => arg.startsWith("--base="))?.slice(7) || "https://mycontainergmbh.com";
 const details = process.argv.includes("--details");
 const googleNamespace = "http://base.google.com/ns/1.0";
 const googleFields = new Set(["id", "title", "description", "link", "price", "availability", "canonical_link",
-  "color", "gender", "age_group", "gtin", "mpn", "identifier_exists", "external_seller_id"]);
+  "color", "material", "gender", "age_group", "gtin", "mpn", "identifier_exists", "external_seller_id"]);
 
 function inspectXml(xml) {
   const parser = new SaxesParser({ xmlns: true });
@@ -75,13 +74,13 @@ function inspectXml(xml) {
       }
       if (!/^\d+\.\d{2} EUR$/.test(item.price) || !(parseFloat(item.price) > 0)) errors.push(label + " has an invalid EUR price");
       if (item.availability !== "in_stock") errors.push(label + " is not in stock");
-      const preserved = wasPublishedKarivOffer(id);
-      if ((!preserved || item.color !== undefined) && !item.color?.trim() ||
-          (!preserved || item.gender !== undefined) && !["male","female","unisex"].includes(item.gender) ||
-          (!preserved || item.age_group !== undefined) && !["newborn","infant","toddler","kids","adult"].includes(item.age_group)) {
+      if (!item.color?.trim() ||
+          !["male","female","unisex"].includes(item.gender) ||
+          !["newborn","infant","toddler","kids","adult"].includes(item.age_group)) {
         errors.push(label + " lacks required watch attributes");
       }
       if (item.gtin !== undefined && !isValidMerchantGtin(item.gtin)) errors.push(label + " has an invalid GTIN");
+      if (process.env.KARIV_GMC_ACCOUNT_MODE === "multi-seller" && !item.external_seller_id) errors.push(label + " lacks a seller ID");
       if (item.external_seller_id !== undefined && !/^[A-Za-z0-9.~_-]{1,50}$/.test(item.external_seller_id)) errors.push(label + " has an invalid seller ID");
       if (id) offers.set(id, item);
       item = null;
@@ -139,7 +138,7 @@ async function inventoryTools() {
   return { client, loadKarivFeedInventory, karivProductUrl };
 }
 
-// Operator-only preview of retiring the transition list. Never part of the dashboard build.
+// Read-only comparison of published IDs against current eligibility. Never part of the dashboard build.
 async function checkProductionRollout() {
   nextEnv.loadEnvConfig(process.cwd(), false);
   const project = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -153,7 +152,7 @@ async function checkProductionRollout() {
   if (probe.error || !Array.isArray(probe.data)) {
     throw new Error("Cannot verify escrow checkout. Check the connection and install the Kariv guest escrow checkout migration if it is missing.");
   }
-  const { products, offers } = await loadKarivFeedInventory(client, storeId, "escrow-preview");
+  const { products, offers } = await loadKarivFeedInventory(client, storeId);
   console.log(JSON.stringify({ event: "kariv_gmc_rollout_check", active: products.length, projectedOffers: offers.size }));
   const feed = new URL("/api/feeds/" + storeId + "/google.xml?market=DE&locale=de", base);
   const response = await fetch(feed, { redirect: "error", signal: AbortSignal.timeout(75000) });
@@ -181,6 +180,7 @@ async function auditInventory(offers) {
         text.generatedTitle !== Boolean(item.titleSource) || text.generatedDescription !== Boolean(item.descriptionSource) ||
         (item.external_seller_id ?? null) !== offer.externalSellerId || (item.gtin ?? null) !== offer.identifiers.gtin ||
         (item.mpn ?? null) !== offer.identifiers.mpn || (item.identifier_exists ?? null) !== offer.identifiers.identifierExists ||
+        (item.material ?? "") !== offer.apparel.material.trim() ||
         (item.gender ?? "") !== offer.apparel.gender || (item.age_group ?? "") !== offer.apparel.age_group ||
         (item.color ?? "") !== offer.apparel.color.split("/").map(value => value.trim()).join("/")) mismatches.push(id);
   }

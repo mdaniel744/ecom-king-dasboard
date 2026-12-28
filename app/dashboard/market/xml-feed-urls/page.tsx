@@ -9,6 +9,9 @@ import Link from "next/link";
 const correctionLabels: Record<string, string> = {
   color: "Enter the watch or dial color", age_group: "Confirm the age group", gender: "Confirm the intended gender",
   checkout_unavailable: "Verify the Kariv escrow bank account and dealer approval", invalid_gtin: "Verify the manufacturer's GTIN",
+  seller_identity: "Verify the registered dealer name and correct the approved application",
+  account_unconfirmed: "Confirm the marketplace account type and seller mapping before enabling exports",
+  copy_review: "Check the product reference, price, description and specifications with the dealer",
   verify_mpn: "Verify the manufacturer's part number", verify_identifiers: "Check manufacturer identifiers",
 };
 
@@ -52,9 +55,7 @@ export default async function XmlFeedUrlsPage({ searchParams }: { searchParams: 
       {kariv && <div className="mt-4 space-y-2">
         <p>Merchant Center account mode: {mode}.</p>
         {mode === "standard" && <p className="text-sm">
-          Kariv uses a standard Merchant Center account. This feed combines watches sold by independent dealers.
-          Google requires an account structure that represents those sellers, so the combined catalog has an eligibility issue
-          even when individual watches pass the feed checks.{" "}
+          Exports are paused. Confirm the approved seller structure with Google before configuring a single-seller or multi-seller account.{" "}
           <a className="underline" href="https://support.google.com/merchants/answer/15108683">Google’s marketplace account guidance</a>
         </p>}
         <Link className="underline" href="?review=1">Check German feed readiness</Link>
