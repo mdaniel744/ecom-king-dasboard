@@ -949,7 +949,7 @@ function FeedUrlCard({ store }: { store: Store }) {
         <CardTitle className="text-base">{isKariv ? "Germany product feed" : "XML Feed URLs"}</CardTitle>
         <p className="text-sm text-muted-foreground">
           {isKariv ? (
-            "In Merchant Center, open Data sources. Use one product file source for Germany, set the language to German, and paste this URL. Google reads the current inventory on the fetch schedule you choose."
+            "Use this URL for a scheduled German file feed only if you are not syncing the same watches through the API. Choose one primary source per watch."
           ) : <>
           Alternative to the API sync — matches it exactly, including translated text and correct
           links per language. One URL per market/language combination below; add each one as its

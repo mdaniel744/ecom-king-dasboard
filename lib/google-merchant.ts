@@ -450,7 +450,7 @@ export async function upsertGoogleProduct(
 
 function requireMerchantApiStore(store: Store) {
   if (isKarivMerchantStore(store)) {
-    throw new GoogleMerchantConfigError("Kariv products are published through the scheduled XML feed. Merchant API writes are disabled.");
+    throw new GoogleMerchantConfigError("Use Kariv's dedicated Product sync or the scheduled XML feed. Generic uploads and deletes are disabled.");
   }
 }
 

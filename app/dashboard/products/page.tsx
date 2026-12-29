@@ -82,7 +82,7 @@ export default async function ProductsPage({
         <div className="flex shrink-0 items-center gap-2">
           {usesXmlFeed ? (
             <Button variant="outline" asChild>
-              <Link href="/dashboard/market/xml-feed-urls">XML feed</Link>
+              <Link href="/dashboard/market/google-merchant-center#product-sync">Google product sync</Link>
             </Button>
           ) : (
             <BulkSyncButton productIds={productList.map(product => product.id)} />

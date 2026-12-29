@@ -12,6 +12,14 @@ In **Market → Google Merchant Center**, enter the 24Kariv **Merchant Center ID
 
 This setup leaves XML publishing, marketplace eligibility and product languages unchanged. It does not send products, create sources or switch off a scheduled fetch. Clear both fields and select **Remove saved IDs** to remove the link from ECOM.
 
+## Sync eligible watches to the API source
+
+In **Market → Google Merchant Center → Product sync**, select **Check products**. ECOM compares the current eligible inventory with Google's processed German online products. **In this Google source** is a count of products Google has processed for the selected source. Approval and advertising eligibility are separate. A single watch can have multiple blockers.
+
+When the seller account and checkout are ready, select **Sync eligible watches**. Keep the page open during the sync. ECOM refreshes the inventory and source ownership for every group of up to five. It only submits eligible German offers, skips conflicting primary sources and never deletes offers. Use **Retry remaining** for incomplete batches. **Refresh counts** reads the processed products again after Google has had time to process them.
+
+This is a manual sync. Run it again after catalog changes. Review stale offers separately in Merchant Center. Avoid scheduling an XML feed for the same offer IDs while using the API.
+
 ## Connect the file in Merchant Center
 
 1. In the account that owns `24kariv.com`, open **Settings → Data sources**. Check whether a scheduled Kariv Germany file already exists. If it does, update its URL and reuse it.

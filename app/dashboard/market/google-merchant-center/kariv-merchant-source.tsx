@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { Store } from "@/lib/types";
 import { checkKarivMerchantSource, saveKarivMerchantSource } from "./source-actions";
+import { KarivProductSync } from "./kariv-product-sync";
 
 type SourceStore = Pick<Store, "id" | "google_merchant_id" | "google_merchant_datasource_id">;
 
@@ -45,7 +46,7 @@ export function KarivMerchantSource({ store }: { store: SourceStore }) {
     }
   }
 
-  return (
+  return (<>
     <Card id="api-data-source" className="mt-6 max-w-3xl scroll-mt-20">
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -87,11 +88,12 @@ export function KarivMerchantSource({ store }: { store: SourceStore }) {
           {notice && <p role={notice.success ? "status" : "alert"}
             className={notice.success ? "text-sm font-medium" : "text-sm text-destructive"}>{notice.text}</p>}
           <p className="text-xs text-muted-foreground">
-            Save both IDs before checking access. This setup sends no products to Google and leaves
-            your German XML feed settings unchanged.
+            Saving IDs or checking the connection leaves products unchanged. Use Product sync below to send eligible watches.
           </p>
         </form>
       </CardContent>
     </Card>
-  );
+    {configured && !changed && <KarivProductSync key={account + "/" + source}
+      storeId={store.id} account={account.trim()} source={source.trim()} />}
+  </>);
 }

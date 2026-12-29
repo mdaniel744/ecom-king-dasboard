@@ -467,8 +467,8 @@ export async function manageCatalogProducts(input: BulkProductInput): Promise<Ac
 type SyncOutcome = { success: boolean; error?: string };
 export type { BulkSyncReport, BulkSyncResult } from "@/lib/merchant-sync-queue";
 
-const KARIV_SCHEDULED_FEED_MESSAGE =
-  "Google fetches Kariv watches from the scheduled XML feed. Find the feed URL under Market > XML Feed URLs.";
+const KARIV_SYNC_MESSAGE =
+  "Use Product sync under Market > Google Merchant Center for Kariv. Review the scheduled XML feed separately under XML Feed URLs.";
 
 const merchantBatchSchema = z.object({
   productIds: z.array(z.string().uuid()).min(1).max(MERCHANT_SYNC_BATCH_SIZE),
@@ -530,7 +530,7 @@ export async function syncAllProductsToGoogle(input?: MerchantSyncInput): Promis
   const fail = (error: string): BulkSyncReport => ({ kind: "processed", results, error });
   try {
     const store = await getCurrentStore();
-    if (isKarivMerchantStore(store)) return fail(KARIV_SCHEDULED_FEED_MESSAGE);
+    if (isKarivMerchantStore(store)) return fail(KARIV_SYNC_MESSAGE);
     const parsed = merchantBatchSchema.safeParse(input);
     if (!parsed.success) return fail("Invalid sync group. Select products from the current catalog.");
     const config = checkStoreMerchantConfig(store);

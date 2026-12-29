@@ -14,21 +14,21 @@ export default async function GoogleMerchantCenterPage() {
       <h1 className="text-2xl font-semibold">Google Merchant Center</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         {kariv
-          ? "Set up your API data source, copy the German XML feed URL and manage product languages."
+          ? "Review and sync German watch listings with your Google Merchant API data source."
           : "Connect Merchant Center, manage translations, and choose which languages are pushed to Google."}
       </p>
 
+      {kariv && karivFeedAccount().mode === "standard" && (
+        <p className="mt-3 max-w-3xl rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          Product exports are paused until the marketplace seller setup is confirmed. You can still check products.{" "}
+          <Link className="underline" href="/dashboard/market/xml-feed-urls">Review feed settings</Link>
+        </p>
+      )}
       {kariv && <KarivMerchantSource key={store.id} store={{
         id: store.id,
         google_merchant_id: store.google_merchant_id,
         google_merchant_datasource_id: store.google_merchant_datasource_id,
       }} />}
-      {kariv && karivFeedAccount().mode === "standard" && (
-        <p className="mt-3 max-w-3xl text-sm text-muted-foreground">
-          Product exports are paused until the marketplace seller setup is confirmed.{" "}
-          <Link className="underline" href="/dashboard/market/xml-feed-urls">Review feed settings</Link>
-        </p>
-      )}
       <SettingsForm store={store} section="google-merchant-center" />
     </div>
   );

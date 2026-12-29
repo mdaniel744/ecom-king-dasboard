@@ -168,6 +168,10 @@ test("only the Kariv Merchant page adds independent API controls and a paused ex
 
 test("Kariv's API form shows saved IDs and separate save and check controls", () => {
   const { KarivMerchantSource } = load(`${sourceDir}/kariv-merchant-source.tsx`, {
+    "./kariv-product-sync": { KarivProductSync: ({ storeId, account, source }) => {
+      assert.deepEqual([storeId, account, source], [kariv.id, pair.google_merchant_id, pair.google_merchant_datasource_id]);
+      return createElement("section", null, "Product sync");
+    } },
     "@/components/ui/card": { Card: "section", CardTitle: "h2", CardHeader: "header", CardContent: "div", CardDescription: "p" },
     "@/components/ui/button": { Button: "button" },
     "@/components/ui/input": { Input: "input" },
@@ -179,6 +183,8 @@ test("Kariv's API form shows saved IDs and separate save and check controls", ()
   }
   assert.match(html, /Save API settings/);
   assert.match(html, /Check connection/);
+  assert.match(html, /Product sync<\/section>/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(KarivMerchantSource, { store: kariv })), /Product sync<\/section>/);
 });
 
 test("Kariv saves or clears only the API pair without publishing", async () => {
