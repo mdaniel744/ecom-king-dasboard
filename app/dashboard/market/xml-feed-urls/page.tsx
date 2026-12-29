@@ -51,6 +51,10 @@ export default async function XmlFeedUrlsPage({ searchParams }: { searchParams: 
           : "Copy the product feed address for each configured market and language."}
       </p>
 
+      {kariv && <Link className="mt-3 inline-block text-sm font-medium underline underline-offset-4"
+        href="/dashboard/market/google-merchant-center#api-data-source">
+        Set up a Google Merchant API data source
+      </Link>}
       <SettingsForm store={store} section="xml-feed-urls" />
       {kariv && <div className="mt-4 space-y-2">
         <p>Merchant Center account mode: {mode}.</p>

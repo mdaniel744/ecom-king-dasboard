@@ -6,6 +6,12 @@ The ECOM dashboard generates a complete RSS/XML product file from Kariv’s Supa
 https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/google.xml?market=DE&locale=de
 ```
 
+## Set up an API data source in ECOM
+
+In **Market → Google Merchant Center**, enter the 24Kariv **Merchant Center ID** and **API Data Source ID** for an existing primary API product source. Select **Save API settings**, then **Check connection**. The check reads the saved source with ECOM's Google service account and checks its German market settings. An unrestricted primary API source is also supported.
+
+This setup leaves XML publishing, marketplace eligibility and product languages unchanged. It does not send products, create sources or switch off a scheduled fetch. Clear both fields and select **Remove saved IDs** to remove the link from ECOM.
+
 ## Connect the file in Merchant Center
 
 1. In the account that owns `24kariv.com`, open **Settings → Data sources**. Check whether a scheduled Kariv Germany file already exists. If it does, update its URL and reuse it.

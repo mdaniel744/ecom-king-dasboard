@@ -276,7 +276,7 @@ export function SettingsForm({
       if (result.success) {
         toast.success(
           section === "google-merchant-center"
-            ? "Google Merchant Center settings saved"
+            ? isKariv ? "Product language settings saved" : "Google Merchant Center settings saved"
             : section === "delivery-markets"
               ? "Delivery markets saved"
               : "Settings saved"
@@ -899,7 +899,7 @@ export function SettingsForm({
         {isPending
           ? "Saving..."
           : section === "google-merchant-center"
-            ? "Save Google Merchant Settings"
+            ? isKariv ? "Save product languages" : "Save Google Merchant Settings"
             : section === "delivery-markets"
               ? "Save Delivery Markets"
               : "Save Settings"}

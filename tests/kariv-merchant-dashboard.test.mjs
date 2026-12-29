@@ -60,7 +60,7 @@ test("stale Kariv single and bulk sync actions return feed instructions before a
   assert.equal(bulk.error, single.error);
 });
 
-test("Kariv settings preserve former API source credentials and other stores can still edit theirs", async () => {
+test("saving Kariv product languages preserves API IDs and other stores can still edit theirs", async () => {
   for (const store of [kariv, otherStore]) {
     let saved;
     const actions = load("../app/dashboard/market/actions.ts", {
@@ -100,4 +100,139 @@ test("Kariv readiness requires Germany delivery and other stores still require t
   assert.deepEqual(checkStoreMerchantConfig(kariv), []);
   assert.deepEqual(checkStoreMerchantConfig({ ...kariv, google_feed_labels: ["CZ"] }).map(i => i.code), ["missing_german_market"]);
   assert.deepEqual(checkStoreMerchantConfig(otherStore).map(i => i.code), ["missing_domain", "missing_merchant_account", "missing_datasource"]);
+});
+
+const sourceDir = "../app/dashboard/market/google-merchant-center";
+const pair = { google_merchant_id: "123456789", google_merchant_datasource_id: "987654321" };
+const savedStore = { ...kariv, ...pair };
+const sourceName = `accounts/${pair.google_merchant_id}/dataSources/${pair.google_merchant_datasource_id}`;
+const primary = { name: sourceName, input: "API", primaryProductDataSource: { feedLabel: "DE", contentLanguage: "de" } };
+
+function sourceForm(fields = {}) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries({ store_id: kariv.id, ...pair, ...fields })) form.set(key, value);
+  return form;
+}
+
+function sourceFixture({ store = savedStore, owners = [], source = primary } = {}) {
+  const writes = [], requests = [], lookups = [];
+  const validation = load("../lib/validation.ts");
+  const actions = load(`${sourceDir}/source-actions.ts`, {
+    "next/cache": { revalidatePath() {} },
+    "@/lib/get-current-store": { getCurrentStore: async () => store },
+    "@/lib/validation": validation,
+    "@/lib/action-result": load("../lib/action-result.ts", { "@/lib/validation": validation }),
+    "@/lib/supabase-admin": { supabaseAdmin: { from(table) {
+      assert.equal(table, "stores");
+      return {
+        select() { return this; },
+        update(values) { writes.push(values); return this; },
+        eq(key, value) {
+          if (writes.length) assert.deepEqual([key, value], ["id", kariv.id]);
+          else lookups.push([key, value]);
+          return this;
+        },
+        neq(key, value) { assert.deepEqual([key, value], ["id", kariv.id]); return this; },
+        limit() { return { data: owners, error: null }; },
+        single() { return { data: { id: kariv.id }, error: null }; },
+      };
+    } } },
+    "@/lib/merchant-api-client": {
+      DATASOURCES_API: "https://merchant.test",
+      GoogleMerchantConfigError: class extends Error {},
+      getMerchantAuthClient: () => ({ request({ method, url }) {
+        requests.push([method, url]);
+        if (source instanceof Error) throw source;
+        return { data: source };
+      } }),
+    },
+  });
+  return { ...actions, writes, requests, lookups };
+}
+
+test("only the Kariv Merchant page adds independent API controls and a paused export notice", async () => {
+  for (const store of [savedStore, otherStore]) {
+    const page = load(`${sourceDir}/page.tsx`, {
+      "@/lib/get-current-store": { getCurrentStore: async () => store },
+      "@/lib/kariv-feed-account": { karivFeedAccount: () => ({ mode: "standard" }) },
+      "@/app/dashboard/settings/settings-form": { SettingsForm: () => createElement("form", null, "Existing settings") },
+      "./kariv-merchant-source": { KarivMerchantSource: () => createElement("form", null, "Kariv API setup") },
+      "next/link": { default: "a" },
+    });
+    const html = renderToStaticMarkup(await page.default());
+    assert.equal(html.includes("Kariv API setup"), store === savedStore);
+    assert.equal(html.includes("Product exports are paused"), store === savedStore);
+    assert.match(html, /Existing settings/);
+  }
+});
+
+test("Kariv's API form shows saved IDs and separate save and check controls", () => {
+  const { KarivMerchantSource } = load(`${sourceDir}/kariv-merchant-source.tsx`, {
+    "@/components/ui/card": { Card: "section", CardTitle: "h2", CardHeader: "header", CardContent: "div", CardDescription: "p" },
+    "@/components/ui/button": { Button: "button" },
+    "@/components/ui/input": { Input: "input" },
+    "@/components/ui/label": { Label: "label" },
+  });
+  const html = renderToStaticMarkup(createElement(KarivMerchantSource, { store: savedStore }));
+  for (const [name, value] of Object.entries(pair)) {
+    assert.ok(html.match(/<input\b[^>]*>/g)?.some(tag => tag.includes(`name="${name}"`) && tag.includes(`value="${value}"`)));
+  }
+  assert.match(html, /Save API settings/);
+  assert.match(html, /Check connection/);
+});
+
+test("Kariv saves or clears only the API pair without publishing", async () => {
+  const save = sourceFixture({ store: kariv });
+  const form = sourceForm({ google_merchant_id: " 123456789 ", google_merchant_datasource_id: " 987654321 ", google_feed_label: "US" });
+  assert.equal((await save.saveKarivMerchantSource(form)).success, true);
+  assert.deepEqual(save.lookups, [["google_merchant_id", pair.google_merchant_id]]);
+  assert.deepEqual(save.writes, [pair]);
+  assert.deepEqual(save.requests, []);
+  const clear = sourceFixture();
+  assert.equal((await clear.saveKarivMerchantSource(sourceForm({ google_merchant_id: "", google_merchant_datasource_id: "" }))).success, true);
+  assert.deepEqual(clear.writes, [{ google_merchant_id: null, google_merchant_datasource_id: null }]);
+  assert.deepEqual(clear.requests, []);
+});
+
+test("Kariv rejects incomplete, malformed, stale, cross-store and shared account requests", async () => {
+  const missing = new FormData();
+  missing.set("store_id", kariv.id);
+  for (const [form, options] of [
+    [missing], [sourceForm({ google_merchant_id: "" })], [sourceForm({ google_merchant_datasource_id: "" })],
+    [sourceForm({ google_merchant_id: "1x2" })], [sourceForm({ google_merchant_datasource_id: "12.3" })],
+    [sourceForm({ store_id: otherStore.id })], [sourceForm({ store_id: otherStore.id }), { store: { ...otherStore, ...pair } }],
+    [sourceForm(), { owners: [otherStore] }],
+  ]) {
+    const api = sourceFixture(options);
+    assert.equal((await api.saveKarivMerchantSource(form)).success, false);
+    assert.equal((await api.checkKarivMerchantSource(form)).success, false);
+    assert.deepEqual(api.writes, []);
+    assert.deepEqual(api.requests, []);
+  }
+});
+
+test("Kariv checks only the saved primary API source with a read-only Google request", async () => {
+  const unrestricted = { ...primary, primaryProductDataSource: {} };
+  for (const source of [
+    primary, unrestricted, { ...primary, name: "accounts/1/dataSources/2" }, { ...primary, input: "FILE" },
+    { name: sourceName, input: "API", supplementalProductDataSource: {} },
+    { ...primary, primaryProductDataSource: { contentLanguage: "en" } },
+    { ...primary, primaryProductDataSource: { countries: ["AT"] } },
+    { ...primary, primaryProductDataSource: { feedLabel: "AT" } },
+    Object.assign(new Error("private Google error"), { response: { status: 403 } }),
+  ]) {
+    const api = sourceFixture({ source });
+    const result = await api.checkKarivMerchantSource(sourceForm());
+    assert.equal(result.success, source === primary || source === unrestricted);
+    if (source instanceof Error) assert.doesNotMatch(result.error, /private Google error/);
+    assert.deepEqual(api.lookups, [["google_merchant_id", pair.google_merchant_id]]);
+    assert.deepEqual(api.requests, [["GET", `https://merchant.test/${sourceName}`]]);
+    assert.deepEqual(api.writes, []);
+  }
+  const api = sourceFixture();
+  for (const key of Object.keys(pair)) {
+    assert.equal((await api.checkKarivMerchantSource(sourceForm({ [key]: "111111111" }))).success, false);
+  }
+  assert.deepEqual(api.requests, []);
+  assert.deepEqual(api.writes, []);
 });
