@@ -83,6 +83,10 @@ export async function reviewKarivProducts(form: FormData): Promise<ActionResult<
       const reason = karivEligibilityIssue(product);
       return reason ? [{ id: product.id, name: product.name, reason }] : [];
     });
+    // The XML report counts only the first exclusion. Stock issues may overlap
+    // earlier checks, so count the same full list that the dashboard displays.
+    const reasons = blockers(inventory);
+    if (unavailable.length) reasons.unavailable = unavailable.length;
     return ok({
       active: inventory.products.length,
       readyIds,
@@ -90,7 +94,7 @@ export async function reviewKarivProducts(form: FormData): Promise<ActionResult<
       matched: readyIds.filter(id => remote.has(id)).length,
       conflicts: available.length - readyIds.length,
       paused,
-      reasons: blockers(inventory),
+      reasons,
       unavailable,
     });
   } catch (error) {

@@ -100,6 +100,17 @@ test("review distinguishes processed, eligible, matched and conflicting offers a
   assert.deepEqual(s.sent, []);
 });
 
+test("unavailable count includes watches excluded earlier for missing German copy", async () => {
+  const s = fixture();
+  s.inventory.products[4].stock_quantity = 0;
+  s.inventory.products[5].stock_quantity = 0;
+  s.inventory.skipped = { missing_german_title: 1, unavailable: 1 };
+  const { data } = await s.review();
+  assert.deepEqual(data.unavailable.map(row => row.id), [e, f]);
+  assert.deepEqual(data.reasons, { missing_german_title: 1, unavailable: 2 });
+  assert.deepEqual(s.sent, []);
+});
+
 test("review and sync require the current Kariv store, both saved IDs and Germany before connecting", async () => {
   for (const change of [
     s => { s.store.id = "other"; s.form.set("store_id", "other"); },
