@@ -81,11 +81,12 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
     "@/lib/kariv-gmc-guard": { karivGmcQuotaThreshold: () => guard.karivGmcQuotaThreshold(options.threshold) },
     "@/lib/kariv-feed-inventory": feedInventory,
     "@/lib/supabase-admin": { supabaseAdmin: { rpc(fn, args) {
-      assert.equal(fn, "kariv_escrow_checkout_ready_dealers");
+      assert.equal(fn, "kariv_invoice_checkout_ready_dealers");
       assert.equal(args.p_store_id, KARIV_GLAMOUR_STORE_ID);
       reads.push(fn);
       let after;
-      return { select() { return this; }, gt(_, cursor) { after = cursor; return this; }, order() { return this; },
+      return { select(columns) { assert.equal(columns, "dealer_user_id,policy_revision"); return this; },
+        gt(_, cursor) { after = cursor; return this; }, order() { return this; },
         async limit() { return options.fail === fn ? { error: new Error("Unavailable") } : {
           data: (options.readyDealers ?? ["dealer"]).filter(id => !after || id > after).sort()
             .slice(0, options.cap || 500).map(dealer_user_id => ({dealer_user_id,policy_revision: options.revision ?? 1})),
@@ -483,7 +484,7 @@ test("the XML quota is inclusive, and an excess fails the whole fetch", async ()
 });
 
 test("catalog and translation outages return retryable errors, never a successful partial feed", async () => {
-  for (const table of ["products", "translations", "categories", "dealer_applications", "brands", "kariv_escrow_checkout_ready_dealers"]) {
+  for (const table of ["products", "translations", "categories", "dealer_applications", "brands", "kariv_invoice_checkout_ready_dealers"]) {
     const { request } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, { fail: table });
     const response = await request();
     assert.equal(response.status, 503);
@@ -522,7 +523,7 @@ test("historical offers need checkout readiness and all required fields on every
   reads.length = 0;
   await db.from("products").update({price:120, attributes:watch.attributes}).eq("id",held);
   assert.doesNotMatch(await xml(), /<item>/);
-  assert.ok(reads.includes("kariv_escrow_checkout_ready_dealers"));
+  assert.ok(reads.includes("kariv_invoice_checkout_ready_dealers"));
   readyDealers.push("dealer");
   assert.match(await xml(), /120\.00 EUR/);
   await db.from("products").update({attributes:{}}).eq("id",held);
@@ -545,7 +546,7 @@ test("other stores keep source and translated XML URLs", async () => {
   assert.match(await czech.text(), /Český popis/);
 });
 
-test("a current approved business name and positive payment revision are mandatory", async () => {
+test("a current approved business name and positive invoice checkout policy revision are mandatory", async () => {
   const {db, request} = await fixture();
   for (const company_name of ["43 Quai Perrache, 69002 Lyon", "9 rue de Paris", "Händler"]) {
     await db.from("dealer_applications").update({company_name}).eq("id","dealer-approval");
@@ -555,6 +556,23 @@ test("a current approved business name and positive payment revision are mandato
   }
   const invalid = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, {revision:0});
   assert.equal((await invalid.request()).status,503);
+});
+
+test("invoice checkout publishes localized dial colors only while the dealer is eligible", async () => {
+  const readyDealers = ["dealer"];
+  const { db, request } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, { readyDealers });
+  for (const [color, expected] of [["Turquoise", "Türkis"], ["Light Blue", "Hellblau"], ["Blue/Silver", "Blau/Silber"]]) {
+    await db.from("products").update({
+      attributes: { "Dial Color": color, Gender: "Men", "Age group": "adult" },
+    }).eq("id", "watch");
+    const response = await request();
+    assert.equal(response.status, 200);
+    assert.ok((await response.text()).includes("<g:color>" + expected + "</g:color>"));
+  }
+  readyDealers.length = 0;
+  const response = await request();
+  assert.equal(response.status, 200);
+  assert.doesNotMatch(await response.text(), /<item>/);
 });
 
 test("only the case and dial supply watch facts when generic or bracelet fields disagree", async () => {

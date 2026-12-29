@@ -1,4 +1,4 @@
-// node scripts/audit-merchant-feed-languages.mjs [--base=https://...] [--verify] [--inventory] [--escrow-rollout] [--details]
+// node scripts/audit-merchant-feed-languages.mjs [--base=https://...] [--verify] [--inventory] [--invoice-rollout] [--details]
 import nextEnv from "@next/env";
 import { SaxesParser } from "saxes";
 import { KARIV_GLAMOUR_STORE_ID } from "../lib/tenant-ids.js";
@@ -130,12 +130,12 @@ async function auditPublic() {
 async function inventoryTools() {
   const [{ createClient }, { createJiti }] = await Promise.all([import("@supabase/supabase-js"), import("jiti")]);
   const loader = createJiti(import.meta.url);
-  const { loadKarivFeedInventory } = await loader.import("../lib/kariv-feed-inventory.ts");
+  const { loadKarivFeedInventory, KARIV_INVOICE_DEALERS_RPC } = await loader.import("../lib/kariv-feed-inventory.ts");
   const { karivProductUrl } = await loader.import("../lib/kariv-product-url.ts");
   const client = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  return { client, loadKarivFeedInventory, karivProductUrl };
+  return { client, loadKarivFeedInventory, karivProductUrl, KARIV_INVOICE_DEALERS_RPC };
 }
 
 // Read-only comparison of published IDs against current eligibility. Never part of the dashboard build.
@@ -144,13 +144,13 @@ async function checkProductionRollout() {
   const project = process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (process.env.LOCAL_DEMO_MODE === "true" || !URL.canParse(project) ||
       new URL(project).origin !== "https://wizrktgdocaemfkzlkxp.supabase.co") {
-    throw new Error("Escrow rollout check requires the production Kariv project with LOCAL_DEMO_MODE disabled.");
+    throw new Error("Invoice checkout rollout check requires the production Kariv project with LOCAL_DEMO_MODE disabled.");
   }
 
-  const { client, loadKarivFeedInventory } = await inventoryTools();
-  const probe = await client.rpc("kariv_escrow_checkout_ready_dealers", { p_store_id: storeId }).select("dealer_user_id").limit(1);
+  const { client, loadKarivFeedInventory, KARIV_INVOICE_DEALERS_RPC } = await inventoryTools();
+  const probe = await client.rpc(KARIV_INVOICE_DEALERS_RPC, { p_store_id: storeId }).select("dealer_user_id,policy_revision").limit(1);
   if (probe.error || !Array.isArray(probe.data)) {
-    throw new Error("Cannot verify escrow checkout. Check the connection and install the Kariv guest escrow checkout migration if it is missing.");
+    throw new Error("Cannot verify invoice checkout. Check the connection and install the Kariv invoice checkout migration if it is missing.");
   }
   const { products, offers } = await loadKarivFeedInventory(client, storeId);
   console.log(JSON.stringify({ event: "kariv_gmc_rollout_check", active: products.length, projectedOffers: offers.size }));
@@ -162,7 +162,7 @@ async function checkProductionRollout() {
   const live = inspectXml(await response.text());
   if (!live.germanChannel || live.itemCount !== live.offers.size) throw new Error("Expected a German RSS channel with distinct offer IDs.");
   const removed = [...live.offers.keys()].filter(id => !offers.has(id));
-  if (removed.length) throw new Error(`Escrow cutover would remove ${removed.length} of ${live.itemCount} live offers. The published feed has not been changed.`);
+  if (removed.length) throw new Error(`Invoice checkout would remove ${removed.length} of ${live.itemCount} live offers. The published feed has not been changed.`);
 }
 
 async function auditInventory(offers) {
@@ -192,7 +192,7 @@ async function auditInventory(offers) {
 }
 
 try {
-  if (process.argv.includes("--escrow-rollout") || process.argv.includes("--prebuild")) {
+  if (process.argv.some(arg => ["--invoice-rollout", "--escrow-rollout", "--prebuild"].includes(arg))) {
     await checkProductionRollout();
   } else {
     const { verified, canonicalOffers } = await auditPublic();

@@ -8,7 +8,7 @@ import Link from "next/link";
 
 const correctionLabels: Record<string, string> = {
   color: "Enter the watch or dial color", age_group: "Confirm the age group", gender: "Confirm the intended gender",
-  checkout_unavailable: "Verify the Kariv escrow bank account and dealer approval", invalid_gtin: "Verify the manufacturer's GTIN",
+  checkout_unavailable: "Verify dealer approval and confirm that customers can place an order by invoice", invalid_gtin: "Verify the manufacturer's GTIN",
   seller_identity: "Verify the registered dealer name and correct the approved application",
   account_unconfirmed: "Confirm the marketplace account type and seller mapping before enabling exports",
   copy_review: "Check the product reference, price, description and specifications with the dealer",
@@ -20,7 +20,7 @@ async function KarivFeedReview({ storeId }: { storeId: string }) {
   try {
     inventory = await loadKarivFeedInventory(supabaseAdmin, storeId);
   } catch {
-    return <p role="alert">The catalog or dealer checkout status could not be verified. Check the ECOM server logs and retry.</p>;
+    return <p role="alert">The catalog or dealer invoice checkout status could not be verified. Check the ECOM server logs and retry.</p>;
   }
   return <section className="mt-6 space-y-3">
     <h2 className="text-lg font-semibold">German feed readiness</h2>

@@ -66,13 +66,13 @@ test("public verifier parses real XML and fails invalid offers and additional co
   await assert.rejects(run(process.execPath, args), { code: 1 });
 });
 
-test("the shared build is independent of Kariv's optional escrow cutover check", () => {
+test("the shared build is independent of Kariv's optional invoice readiness check", () => {
   const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
   assert.equal(scripts.build, "next build --webpack");
   assert.equal(scripts.prebuild, undefined);
 });
 
-test("escrow cutover preview reports lost offers without blocking a dashboard release", async (t) => {
+test("invoice checkout preview reports lost offers without blocking a dashboard release", async (t) => {
   const project = "https://wizrktgdocaemfkzlkxp.supabase.co";
   const store = "7efd71bc-0287-4f40-8a2f-1de330c49522";
   let rpcInstalled = false;
@@ -87,7 +87,7 @@ test("escrow cutover preview reports lost offers without blocking a dashboard re
     }
     let data = [];
     const endpoint = url.pathname.split("/").pop();
-    if (endpoint === "kariv_escrow_checkout_ready_dealers" && !rpcInstalled) {
+    if (endpoint === "kariv_invoice_checkout_ready_dealers" && !rpcInstalled) {
       return res.writeHead(404, { "Content-Type": "application/json" }).end('{"code":"PGRST202","message":"missing RPC"}');
     }
     if (endpoint === "stores") data = { owner_user_id: "owner" };
@@ -110,12 +110,12 @@ test("escrow cutover preview reports lost offers without blocking a dashboard re
     if (url.origin === ${JSON.stringify(local)}) return raw(input, options);
     throw new Error("Unexpected network request");
   };`;
-  const args = ["--import", "data:text/javascript," + encodeURIComponent(redirect), script, "--escrow-rollout", "--base=" + local];
+  const args = ["--import", "data:text/javascript," + encodeURIComponent(redirect), script, "--invoice-rollout", "--base=" + local];
   const verify = (url) => run(process.execPath, args, { env: {
     ...process.env, NEXT_PUBLIC_SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: "fixture-only", LOCAL_DEMO_MODE: "false",
   } });
   await assert.rejects(verify(local), (error) => /requires the production Kariv project/.test(error.stderr));
-  await assert.rejects(verify(project), (error) => error.code === 1 && /install the Kariv guest escrow checkout migration/.test(error.stderr));
+  await assert.rejects(verify(project), (error) => error.code === 1 && /install the Kariv invoice checkout migration/.test(error.stderr));
   assert.equal(feedRequests, 0);
   rpcInstalled = true;
   await assert.rejects(verify(project), (error) => error.code === 1 && /remove 1 of 1 live offers/.test(error.stderr));

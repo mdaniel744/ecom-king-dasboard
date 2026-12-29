@@ -35,7 +35,9 @@ Check **Market → XML Feed URLs → Check German feed readiness** for current e
 
 The default `standard` mode and legacy `unconfirmed` mode publish a German RSS channel with zero offers. This can withdraw **all** previously submitted watches on Google’s next successful fetch. Coordinate changes with Merchant Center support and check the current source before release. Do not change account modes to bypass a suspension. [Google’s marketplace account guidance](https://support.google.com/merchants/answer/15108683)
 
-Run `npm run check:kariv-escrow-rollout` with the intended production configuration to compare published offer IDs to the new selection before deployment. This read-only check fails if current offers would disappear. The shared build does not perform live checks. An incomplete checkout lookup causes a retryable HTTP 503. A successful check with no eligible sellers returns empty RSS.
+The XML feed and Merchant API both check `kariv_invoice_checkout_ready_dealers` for each dealer's ability to accept an invoice order. The storefront separately verifies bank details before releasing payment instructions or collecting funds.
+
+Run `node scripts/audit-merchant-feed-languages.mjs --invoice-rollout` with the intended production configuration to compare published offer IDs to the new selection before deployment. This read-only check fails if current offers would disappear. The shared build does not perform live checks. An incomplete checkout lookup causes a retryable HTTP 503. A successful check with no eligible sellers returns empty RSS.
 
 Use `single-seller` **only if the receiving Merchant Center account has been confirmed to represent the specified dealer**. Set `KARIV_GMC_SINGLE_SELLER_ID` to that dealer's exact catalog assignment. Filtering by dealer leaves the dealer as the seller of record. Use `multi-seller` only for a Google-confirmed multi-seller account. That option emits a fixed public ID for each approved dealer. Confirm any preexisting dealer ID mapping with Google before enabling it.
 

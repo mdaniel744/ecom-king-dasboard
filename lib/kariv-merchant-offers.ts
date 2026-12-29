@@ -51,6 +51,7 @@ const dialColors: Record<string, string> = {
   black: "Schwarz", blue: "Blau", brown: "Braun", silver: "Silber", gray: "Grau", grey: "Grau",
   white: "Weiß", green: "Grün", red: "Rot", yellow: "Gelb", orange: "Orange", purple: "Violett",
   salmon: "Lachsfarben", pink: "Rosa", champagne: "Champagner", gold: "Gold",
+  turquoise: "Türkis", "light blue": "Hellblau", oxblood: "Ochsenblutrot",
 };
 
 function watchApparel(attributes: Product["attributes"]) {
@@ -62,7 +63,10 @@ function watchApparel(attributes: Product["attributes"]) {
   fields.material = Object.hasOwn(materials, material.toLowerCase()) ? materials[material.toLowerCase()] : material;
   if (/^(?:unknown|unbekannt|n\/?a|none|nicht angegeben|platinium|[-–—]+)$/i.test(material)) fields.material = "";
   const color = raw.get("dialcolor") || raw.get("dialcolour") || raw.get("zifferblattfarbe") || fields.color.trim() || raw.get("farbe") || "";
-  fields.color = Object.hasOwn(dialColors, color.toLowerCase()) ? dialColors[color.toLowerCase()] : color;
+  fields.color = color.split("/").map(part => {
+    const shade = part.trim().toLowerCase();
+    return Object.hasOwn(dialColors, shade) ? dialColors[shade] : part.trim();
+  }).join("/");
   const gender = fields.gender || raw.get("geschlecht")?.toLowerCase() || "";
   const genders: Record<string, string> = { herren: "male", damen: "female", männer: "male", frauen: "female" };
   fields.gender = genders[gender] ?? gender;

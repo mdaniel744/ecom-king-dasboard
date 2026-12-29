@@ -53,6 +53,18 @@ test("a multi-seller API input preserves the German feed identity, validated det
   assert.doesNotMatch(JSON.stringify(input), /private-dealer/);
 });
 
+test("API uses German labels for imported dial shades and slash-separated colors", () => {
+  for (const [color, expected] of [
+    ["Turquoise", "Türkis"], ["Light Blue", "Hellblau"], ["Blue/Silver", "Blau/Silber"],
+    [" blue / silver ", "Blau/Silber"], ["Silver/Green", "Silber/Grün"], ["Silver/Oxblood", "Silber/Ochsenblutrot"],
+  ]) {
+    const attributes = { "Dial Color": color, Gender: "Women", "Age group": "adult" };
+    const offer = eligibleOffer({ changes: { attributes } });
+    assert.equal(karivMerchantInput(offer, brand).productAttributes.color, expected);
+    assert.equal(attributes["Dial Color"], color);
+  }
+});
+
 test("AI attribution applies independently to the selected title and description", () => {
   for (const [source, key, structured, other] of [
     ["name", "title", "structuredTitle", "description"],
