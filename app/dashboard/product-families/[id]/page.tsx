@@ -14,7 +14,7 @@ import { ProductForm } from "@/app/dashboard/products/product-form";
 import { seoStore } from "@/lib/product-seo";
 import { getProductSeo } from "@/lib/product-seo-store";
 import { updateProduct } from "@/app/dashboard/products/actions";
-import { getPrimaryStoreCurrency, getStoreMarketPricing, isKarivMerchantStore } from "@/lib/merchant-locales";
+import { getPrimaryStoreCurrency, getStoreMarketPricing, isApexMerchantStore, isKarivMerchantStore } from "@/lib/merchant-locales";
 import { checkStoreMerchantConfig } from "@/lib/merchant-rules";
 import { MerchantSyncProvider } from "@/app/dashboard/products/bulk-sync-button";
 import { configuredProductContentLocales } from "@/lib/product-content-language";
@@ -240,7 +240,7 @@ export default async function ProductFamilyDetailPage({
         </div>
       ) : (
         <MerchantSyncProvider key={typedFamily.id} familyId={typedFamily.id}
-          mode={isKarivMerchantStore(store) ? "feed" : checkStoreMerchantConfig(store).length ? "setup" : "api"}>
+          mode={isApexMerchantStore(store) || isKarivMerchantStore(store) ? "feed" : checkStoreMerchantConfig(store).length ? "setup" : "api"}>
           <FamilyVariantList familyId={typedFamily.id} products={productList} />
         </MerchantSyncProvider>
       )}

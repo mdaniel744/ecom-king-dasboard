@@ -41,11 +41,11 @@ import { CreatableCombobox } from "@/components/ui/creatable-combobox";
 import { FamilyDialog } from "@/app/dashboard/product-families/family-dialog";
 import { suggestGoogleCategory } from "./suggest-category-action";
 import { generateMpn } from "./generate-mpn-action";
-import { getKarivMerchantIdentifiers, isValidMerchantGtin } from "@/lib/product-identifiers";
+import { apexMpn, getKarivMerchantIdentifiers, isValidMerchantGtin } from "@/lib/product-identifiers";
 import type { MerchantTextField } from "@/lib/kariv-merchant-text-origin";
 import { productDescriptionTextToHtml } from "@/lib/product-description-format";
 import { applyKarivListingResult, KARIV_LISTING_ROLE, prepareKarivListing } from "@/lib/kariv-listing-copy";
-import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
+import { APEX_STORE_ID, KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
 import { ProductMediaManager, type ProductMediaItem } from "./product-media-manager";
 import { ProductSeoFields, SeoChecks, GtinField } from "./product-seo-fields";
 import { previewProductUrl, type ProductSeoState, type SeoStore } from "@/lib/product-seo";
@@ -104,6 +104,7 @@ export function ProductForm({
 }: Props) {
   const router = useRouter();
   const kariv = storeId === KARIV_GLAMOUR_STORE_ID;
+  const apex = storeId === APEX_STORE_ID;
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -150,7 +151,7 @@ export function ProductForm({
   const [selectedBrandId, setSelectedBrandId] = useState(product?.brand_id ?? "");
   const [selectedCollectionId, setSelectedCollectionId] = useState(product?.collection_id ?? "");
   const [referenceNumber, setReferenceNumber] = useState(product?.reference_number ?? "");
-  const [mpn, setMpn] = useState(product?.mpn ?? product?.reference_number ?? "");
+  const [mpn, setMpn] = useState(product?.mpn ?? (apex ? "" : product?.reference_number ?? ""));
   const karivFeedMpn = kariv ? getKarivMerchantIdentifiers({ mpn, reference_number: referenceNumber }).mpn : null;
   const [isGeneratingMpn, setIsGeneratingMpn] = useState(false);
   const [aiOutputs, setAiOutputs] = useState<Partial<Record<MerchantTextField, { value: string; locale: string }>>>({});
@@ -165,7 +166,7 @@ export function ProductForm({
   const [condition, setCondition] = useState<ProductCondition>(product?.condition ?? "new");
 
   function handleReferenceNumberChange(nextReferenceNumber: string) {
-    setMpn((currentMpn) =>
+    if (!apex) setMpn((currentMpn) =>
       !currentMpn.trim() || currentMpn === referenceNumber ? nextReferenceNumber : currentMpn
     );
     setReferenceNumber(nextReferenceNumber);
@@ -1025,7 +1026,7 @@ export function ProductForm({
                   <Label htmlFor="reference_number">Reference Number <span className="text-xs font-normal text-muted-foreground">(optional)</span></Label>
                   <FieldInfo
                     title="Reference Number"
-                    description={kariv ? "Enter the manufacturer's documented reference for this exact watch, including any variant suffix." : "The manufacturer's own public reference/model number for this exact item (e.g. a watch reference number). When provided, it is automatically used as the Google Merchant MPN unless you enter a different MPN."}
+                    description={apex ? "Record the model reference here. Enter the exact variant’s manufacturer part number separately." : kariv ? "Enter the manufacturer's documented reference for this exact watch, including any variant suffix." : "The manufacturer's own public reference/model number for this exact item (e.g. a watch reference number). When provided, it is automatically used as the Google Merchant MPN unless you enter a different MPN."}
                   />
                 </div>
                 <Input
@@ -1036,7 +1037,7 @@ export function ProductForm({
                 />
                 <FieldError name="reference_number" errors={fieldErrors} />
                 <p className="text-xs text-muted-foreground">
-                  {kariv ? "Check the reference against the watch papers or the manufacturer's model page." : "Automatically used as the Google Merchant MPN unless you enter a different MPN."}
+                  {apex ? "Reference numbers and manufacturer part numbers are saved separately." : kariv ? "Check the reference against the watch papers or the manufacturer's model page." : "Automatically used as the Google Merchant MPN unless you enter a different MPN."}
                 </p>
               </div>
             </CardContent>
@@ -1088,12 +1089,14 @@ export function ProductForm({
                     <Label htmlFor="mpn">MPN <span className="text-xs font-normal text-muted-foreground">(optional, recommended for Google)</span></Label>
                     <FieldInfo
                       title="MPN (Manufacturer Part Number)"
-                      description={kariv
+                      description={apex
+                        ? "Enter the manufacturer's part number only when it matches this exact variant. Leave unknown values blank."
+                        : kariv
                         ? "Use the manufacturer's part number for this exact watch. Check the reference on its papers or the manufacturer's specifications. If it has no documented part number, leave this field empty."
                         : "A unique code identifying this exact product model. The product Reference Number is copied here automatically when available. You may enter a different MPN or generate one; an explicit MPN takes priority. Google requires Brand together with MPN when no GTIN is available."}
                     />
                   </div>
-                  {!kariv && <Button
+                  {!kariv && !apex && <Button
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -1111,13 +1114,15 @@ export function ProductForm({
                   value={mpn}
                   onChange={(e) => setMpn(e.target.value)}
                   onBlur={() => {
-                    if (!mpn.trim() && referenceNumber.trim()) setMpn(referenceNumber.trim());
+                    if (!apex && !mpn.trim() && referenceNumber.trim()) setMpn(referenceNumber.trim());
                   }}
-                  placeholder="Uses Reference Number automatically"
+                  placeholder={apex ? "Verified part number" : "Uses Reference Number automatically"}
                 />
                 <FieldError name="mpn" errors={fieldErrors} />
                 <p className="text-xs text-muted-foreground">
-                  {kariv
+                  {apex
+                    ? "Check the size, color and model against the manufacturer's documentation."
+                    : kariv
                     ? karivFeedMpn ? `Merchant feed MPN: ${karivFeedMpn}` : "The feed will omit the MPN. Enter the manufacturer's documented reference when available."
                     : "Reference Number is used automatically. Brand is also needed for a valid Brand + MPN identifier."}
                 </p>
@@ -1336,7 +1341,7 @@ export function ProductForm({
             </p>
             <SeoChecks title={metaTitle} description={metaDescription} slug={previewSlug} media={media}
               focusPhrase={focusPhrase} copy={shortDescription + " " + stripHtml(description)}
-              hasIdentifier={isValidMerchantGtin(gtin.trim()) || Boolean(brand.trim() && (kariv ? karivFeedMpn : mpn.trim() || referenceNumber.trim()))}
+              hasIdentifier={isValidMerchantGtin(gtin.trim()) || Boolean(brand.trim() && (apex ? apexMpn(mpn) : kariv ? karivFeedMpn : mpn.trim() || referenceNumber.trim()))}
             />
           </div>
         </CardContent>

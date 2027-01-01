@@ -7,7 +7,7 @@ import { after } from "next/server";
 import { getCurrentStore } from "@/lib/get-current-store";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { slugify } from "@/lib/slug";
-import { isValidMerchantGtin } from "@/lib/product-identifiers";
+import { apexMpn, isValidMerchantGtin } from "@/lib/product-identifiers";
 import { prepareProductSeo, saveProductSeo } from "@/lib/product-seo-store";
 import {
   upsertGoogleProduct,
@@ -22,7 +22,7 @@ import { validate, validateId, ValidationError } from "@/lib/validation";
 import { merchantApparelIssues, updateMerchantApparel, type MerchantApparelField } from "@/lib/merchant-apparel";
 import { ok, toActionResult, type ActionResult } from "@/lib/action-result";
 import { convertPriceForMarket, CurrencyConversionError } from "@/lib/market-pricing";
-import { getStoreMarketPricing, isKarivMerchantStore, OLBORG_STORE_ID } from "@/lib/merchant-locales";
+import { getStoreMarketPricing, isApexMerchantStore, isKarivMerchantStore, OLBORG_STORE_ID } from "@/lib/merchant-locales";
 import { buildMerchantProductType } from "@/lib/merchant-product-type";
 import { TranslationError } from "@/lib/translate";
 import {
@@ -113,6 +113,11 @@ async function buildProductPayload(formData: FormData, storeId: string, defaultC
   const rawSlug = (formData.get("slug") as string)?.trim();
   const referenceNumber = (formData.get("reference_number") as string)?.trim() || null;
   const explicitMpn = (formData.get("mpn") as string)?.trim() || null;
+  const apex = isApexMerchantStore({ id: storeId });
+  if (apex && explicitMpn && !apexMpn(explicitMpn)) {
+    const message = "Enter the manufacturer's part number for the exact variant or leave the MPN blank.";
+    throw new ValidationError(message, { mpn: message });
+  }
   const priceRaw = formData.get("price") as string;
   const salePriceRaw = formData.get("sale_price") as string;
   const categoryId = formData.get("category_id") as string;
@@ -154,7 +159,7 @@ async function buildProductPayload(formData: FormData, storeId: string, defaultC
     status: (formData.get("status") as ProductStatus) || "draft",
     condition: (formData.get("condition") as ProductCondition) || "new",
     brand: (formData.get("brand") as string) || null,
-    mpn: explicitMpn || referenceNumber,
+    mpn: apex ? explicitMpn : explicitMpn || referenceNumber,
     ...(formData.has("gtin") ? { gtin: String(formData.get("gtin")).trim() || null } : {}),
     google_product_category: (formData.get("google_product_category") as string) || null,
     google_title: (formData.get("google_title") as string)?.trim() || null,
@@ -531,6 +536,7 @@ export async function syncAllProductsToGoogle(input?: MerchantSyncInput): Promis
   try {
     const store = await getCurrentStore();
     if (isKarivMerchantStore(store)) return fail(KARIV_SYNC_MESSAGE);
+    if (isApexMerchantStore(store)) return fail("Use the scheduled XML feed under Market > XML Feed URLs for Apex Relay.");
     const parsed = merchantBatchSchema.safeParse(input);
     if (!parsed.success) return fail("Invalid sync group. Select products from the current catalog.");
     const config = checkStoreMerchantConfig(store);

@@ -251,3 +251,126 @@ test("CSV and JSON backup restores preserve every apparel value and unrelated at
   assert.deepEqual(csvProduct.attributes, source.attributes);
   assert.deepEqual(jsonProduct.attributes, source.attributes);
 });
+
+const apex = { ...store, id: apexOptions.APEX_STORE, domain: "www.apexrelaysports.com",
+  google_feed_label: "US", google_feed_labels: ["US"] };
+
+test("Apex blocks generic product uploads and deletes, including stale single and batch actions", async () => {
+  const api = loadModule("../lib/google-merchant.ts", {
+    "@/lib/merchant-locales": merchantLocales, "@/lib/merchant-api-client": {
+      GoogleMerchantConfigError: class extends Error {}, getMerchantAuthClient() { assert.fail("Google must not be called"); },
+    },
+    "@/lib/kariv-product-url": karivLinks, "@/lib/merchant-rules": {}, "@/lib/merchant-translations": {},
+    "@/lib/product-identifiers": identifiers, "@/lib/merchant-apparel": apparel,
+    "@/lib/supabase-admin": {}, "@/lib/market-pricing": {}, "@/lib/html": {},
+  });
+  await assert.rejects(api.upsertGoogleProduct(apex, product), /scheduled XML feed/);
+  await assert.rejects(api.deleteGoogleProduct(apex, product.id), /scheduled XML feed/);
+  const { actions } = productSaveFixture(apex);
+  assert.match((await actions.syncProductToGoogle(product.id)).error, /scheduled XML feed/);
+  assert.match((await actions.syncAllProductsToGoogle({ productIds: [product.id] })).error, /scheduled XML feed/);
+});
+
+test("Apex XML preserves selected links, canonical models, options, verified identifiers and checkout gates", async (t) => {
+  const options = [
+    ["064", "Headband", ["Over The Head", "Behind The Head"]],
+    ["067", "Connector", ["Hytera M1 / Stilo (M)", "Motorola M1 / Stilo (M)", "Hytera M1 / Imsa (F)", "Motorola M1 / Imsa (F)"]],
+    ...["073", "086", "090"].map(code => [code, "Expiry year", ["2031", "2032"]]),
+  ];
+  const variants = options.flatMap(([group, name, values]) => values.map((value, index) => {
+    const sku = "AR-" + group + "-0" + (index + 1);
+    return { id: "id-" + sku, sku, groupTitle: "Family & " + group,
+      path: "/products/model-" + group + "?variant=" + sku, price: 2500, available: true,
+      variantOption: { name, value }, shipping: "parcel" };
+  }));
+  variants[0].gtin = "036000291452";
+  variants[0].mpn = "PART-001";
+  variants[1].gtin = "036000291451";
+  variants[1].mpn = variants[1].sku;
+  variants[2].available = false;
+  const rows = variants.map((v, i) => ({
+    ...product, id: v.id, sku: v.sku, family_id: v.sku.slice(0, 6), store_id: apex.id, currency: "USD",
+    attributes: { Color: "Black" }, stock_quantity: i === 3 ? 0 : 1,
+    mpn: i === 4 ? "MFR-123" : v.sku, gtin: i === 4 ? "4006381333931" : null,
+  }));
+  rows.push({ ...rows[0], id: "unlisted" });
+  const snapshot = { storeId: apex.id, variants, checkout: true };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://www.apexrelaysports.com/api/merchant/variants");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.cache, "no-store");
+    return Response.json(snapshot);
+  });
+  const db = { from(table) {
+    const query = { select: () => query, eq: () => query, not: () => query, order: () => query,
+      maybeSingle: () => ({ data: apex }), range: () => ({ data: rows }), data: [] };
+    assert.ok(["stores", "products", "categories"].includes(table));
+    return query;
+  } };
+  const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
+    "@/lib/apex-options": apexOptions, "@/lib/supabase-admin": { supabaseAdmin: db },
+    "@/lib/kariv-feed-inventory": {}, "@/lib/kariv-gmc-policy": {}, "@/lib/kariv-gmc-guard": {},
+    "@/lib/kariv-marketplace-dealers": {}, "@/lib/kariv-public-inventory": {},
+    "@/lib/merchant-locales": merchantLocales, "@/lib/merchant-apparel": apparel,
+    "@/lib/product-identifiers": identifiers, "@/lib/merchant-translations": { MerchantTranslationError: class extends Error {} },
+    "@/lib/google-merchant": { getTranslationsByLocaleBatch: async () => new Map(rows.map(p => [p.id, new Map([["en", p]])])) },
+    "@/lib/market-pricing": { createMarketPriceConverter: async () => ({ convert: (amount, currency) => ({ amount, currency }) }) },
+  });
+  async function getItems() {
+    const result = await feed.GET(new Request("https://example.test/google.xml"), { params: Promise.resolve({ storeId: apex.id }) });
+    assert.equal(result.status, 200);
+    return [...(await result.text()).matchAll(/<item>([\s\S]*?)<\/item>/g)].map(m => m[1]);
+  }
+  const items = await getItems();
+  assert.equal(items.length, 12);
+  for (const [i, item] of items.entries()) {
+    const { path, variantOption } = variants[i];
+    assert.ok(item.includes("<link>https://" + apex.domain + path + "</link>"));
+    assert.ok(item.includes("<g:canonical_link>https://" + apex.domain + path.split("?")[0] + "</g:canonical_link>"));
+    assert.ok(item.includes("<g:item_group_id>" + rows[i].family_id + "</g:item_group_id>"));
+    assert.ok(item.includes("<g:item_group_title>Family &amp; " + rows[i].family_id.slice(-3) + "</g:item_group_title>"));
+    assert.ok(item.includes("<g:variant_option><g:name>" + variantOption.name + "</g:name><g:value>" + variantOption.value + "</g:value></g:variant_option>"));
+    assert.equal(item.includes("<g:availability>in_stock"), i !== 2 && i !== 3);
+    assert.doesNotMatch(item, /<g:(size|identifier_exists)>/);
+  }
+  assert.match(items[0], /<g:gtin>036000291452<\/g:gtin>/);
+  assert.match(items[0], /<g:mpn>PART-001<\/g:mpn>/);
+  assert.doesNotMatch(items[1], /<g:(gtin|mpn)>/);
+  assert.match(items[4], /<g:gtin>4006381333931<\/g:gtin>/);
+  assert.match(items[4], /<g:mpn>MFR-123<\/g:mpn>/);
+  for (const state of [false, "true", undefined]) {
+    snapshot.checkout = state;
+    assert.ok((await getItems()).every(item => item.includes("<g:availability>out_of_stock")));
+  }
+  for (const v of variants) { delete v.variantOption; delete v.groupTitle; }
+  assert.ok((await getItems()).every(item => !item.includes("<g:variant_option>")));
+  variants[0].path = variants[1].path;
+  await assert.rejects(apexOptions.apexOptions(apex.id, apex.domain, "en", "US"), /Invalid Apex Relay variant/);
+});
+
+test("Apex requires documented variant MPNs, without generated codes or automated reference copies", async () => {
+  const generator = loadModule("../app/dashboard/products/generate-mpn-action.ts", {
+    "@/lib/get-current-store": { getCurrentStore: async () => apex },
+    "@/lib/tenant-ids": { APEX_STORE_ID: apex.id },
+  });
+  const result = await generator.generateMpn("Helmet", "Bell", "Helmets");
+  assert.equal(result.mpn, null);
+  assert.match(result.error, /manufacturer/);
+
+  const { actions, saved } = productSaveFixture(apex);
+  const form = new FormData();
+  form.set("name", "Helmet");
+  form.set("reference_number", "K1");
+  for (const mpn of ["AR-019-01", "MPN-1234", "BELL-HELMET-BC12", "Unknown"]) {
+    form.set("mpn", mpn);
+    assert.match((await actions.createProduct(form)).fieldErrors.mpn, /manufacturer/);
+  }
+  assert.equal(saved.length, 0);
+  form.set("mpn", "");
+  assert.equal((await actions.createProduct(form)).success, true);
+  assert.equal(saved[0].mpn, null);
+  assert.equal(saved[0].reference_number, "K1");
+  form.set("mpn", "1420C01");
+  assert.equal((await actions.createProduct(form)).success, true);
+  assert.equal(saved[1].mpn, "1420C01");
+});

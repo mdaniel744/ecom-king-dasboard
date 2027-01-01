@@ -2,7 +2,7 @@
 
 import { randomBytes } from "crypto";
 import { getCurrentStore } from "@/lib/get-current-store";
-import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
+import { APEX_STORE_ID, KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
 
 export async function generateMpn(
   name: string,
@@ -10,6 +10,9 @@ export async function generateMpn(
   categoryName: string | null
 ): Promise<{ mpn: string | null; error?: string }> {
   const store = await getCurrentStore();
+  if (store.id === APEX_STORE_ID) {
+    return { mpn: null, error: "Use the manufacturer's documented part number for this exact variant." };
+  }
   if (store.id === KARIV_GLAMOUR_STORE_ID) {
     return { mpn: null, error: "Use the watch manufacturer's reference or part number." };
   }

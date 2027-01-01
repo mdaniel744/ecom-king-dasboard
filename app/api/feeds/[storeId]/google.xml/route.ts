@@ -3,7 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { buildProductLink, getTranslationsByLocaleBatch } from "@/lib/google-merchant";
 import { createMarketPriceConverter } from "@/lib/market-pricing";
 import type { Product, Store } from "@/lib/types";
-import { resolveProductMpn } from "@/lib/product-identifiers";
+import { apexMpn, resolveProductMpn } from "@/lib/product-identifiers";
 import { loadMerchantTranslationRows, MerchantTranslationError } from "@/lib/merchant-translations";
 import { merchantApparelXml } from "@/lib/merchant-apparel";
 import { getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
@@ -187,9 +187,11 @@ async function generateFeed(request: Request, storeId: string) {
       const variant = apex?.get(p.id);
       if (variant && (variant.sku !== p.sku || p.currency !== "USD")) throw new Error("Apex Relay variant mismatch");
       const link = variant ? "https://www.apexrelaysports.com" + variant.path : buildProductLink(store as Store, p, locale, text.slug);
+      const canonical = variant ? link.split("?")[0] : link;
+      const option = variant?.variantOption;
       const offer = inventory?.offers.get(p.id);
-      const gtin = variant ? apexGtin(p.gtin) : offer ? offer.identifiers.gtin : p.gtin;
-      const effectiveMpn = variant ? (p.mpn?.trim() && p.mpn.trim() !== p.sku ? p.mpn.trim() : variant.mpn) : offer ? offer.identifiers.mpn : resolveProductMpn(p);
+      const gtin = variant ? (apexGtin(variant.gtin) ?? apexGtin(p.gtin)) : offer ? offer.identifiers.gtin : p.gtin;
+      const effectiveMpn = variant ? (apexMpn(variant.mpn) ?? apexMpn(p.mpn)) : offer ? offer.identifiers.mpn : resolveProductMpn(p);
       const brand = (p.brand_id && brands.get(p.brand_id)) || p.brand;
       const identifierExists = variant ? undefined : offer ? offer.identifiers.identifierExists : (gtin || (brand && effectiveMpn)) ? "yes" : "no";
       const productType = breadcrumb(p.category_id);
@@ -229,7 +231,9 @@ async function generateFeed(request: Request, storeId: string) {
     ${variant?.size ? `<g:size>${escapeXml(variant.size)}</g:size>` : ""}
     ${variant?.system ? `<g:size_system>${escapeXml(variant.system)}</g:size_system>` : ""}
     ${variant ? `<g:shipping_label>${escapeXml(variant.shipping)}</g:shipping_label>` : ""}
-    <g:canonical_link>${escapeXml(link)}</g:canonical_link>
+    ${option && variant?.groupTitle && p.family_id ? `<g:item_group_title>${escapeXml(variant.groupTitle)}</g:item_group_title>
+    <g:variant_option><g:name>${escapeXml(option.name)}</g:name><g:value>${escapeXml(option.value)}</g:value></g:variant_option>` : ""}
+    <g:canonical_link>${escapeXml(canonical)}</g:canonical_link>
     ${additionalImages.map((img: string) => `<g:additional_image_link>${escapeXml(img)}</g:additional_image_link>`).join("\n    ")}
     ${identifierExists ? `<g:identifier_exists>${identifierExists}</g:identifier_exists>` : ""}
   </item>`;

@@ -6,7 +6,7 @@ import type { Product, ProductCondition, Store } from "@/lib/types";
 import { checkProductForMerchant, hasBlockingIssues } from "@/lib/merchant-rules";
 import { stripHtml } from "@/lib/html";
 import { convertPriceForMarket } from "@/lib/market-pricing";
-import { defaultLocaleForMarket, getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore, OLBORG_STORE_ID } from "@/lib/merchant-locales";
+import { defaultLocaleForMarket, getMerchantFeedLocales, getMerchantFeedMarkets, isApexMerchantStore, isKarivMerchantStore, OLBORG_STORE_ID } from "@/lib/merchant-locales";
 import { resolveProductMpn } from "@/lib/product-identifiers";
 import { merchantApparelApiAttributes } from "@/lib/merchant-apparel";
 import {
@@ -449,6 +449,10 @@ export async function upsertGoogleProduct(
 }
 
 function requireMerchantApiStore(store: Store) {
+  // The generic writer infers availability from product status and bypasses the storefront's holds.
+  if (isApexMerchantStore(store)) {
+    throw new GoogleMerchantConfigError("Use the scheduled XML feed for Apex Relay. It checks storefront checkout and current stock.");
+  }
   if (isKarivMerchantStore(store)) {
     throw new GoogleMerchantConfigError("Use Kariv's dedicated Product sync or the scheduled XML feed. Generic uploads and deletes are disabled.");
   }

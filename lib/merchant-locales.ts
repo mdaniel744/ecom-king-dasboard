@@ -1,5 +1,5 @@
 import type { Store } from "@/lib/types";
-import { KARIV_GLAMOUR_STORE_ID, OLBORG_STORE_ID } from "./tenant-ids.js";
+import { APEX_STORE_ID, KARIV_GLAMOUR_STORE_ID, OLBORG_STORE_ID } from "./tenant-ids.js";
 export { OLBORG_STORE_ID };
 
 // Curated subsets of Google Merchant's supported content languages and
@@ -151,6 +151,10 @@ export function resolveStorefrontMarket(
   if (explicitMarket && markets.includes(explicitMarket)) return explicitMarket;
   if (markets.length === 1) return markets[0];
   return null;
+}
+
+export function isApexMerchantStore(store: Pick<Store, "id">): boolean {
+  return store.id === APEX_STORE_ID;
 }
 
 export function isKarivMerchantStore(store: Pick<Store, "id">): boolean {

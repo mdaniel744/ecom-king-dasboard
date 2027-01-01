@@ -1,8 +1,8 @@
 import type { Product, Store } from "@/lib/types";
 import { stripHtml } from "@/lib/html";
-import { getKarivMerchantIdentifiers, isValidMerchantGtin, resolveProductMpn } from "@/lib/product-identifiers";
+import { apexMpn, getKarivMerchantIdentifiers, isValidMerchantGtin, resolveProductMpn } from "@/lib/product-identifiers";
 import { merchantApparelIssues } from "@/lib/merchant-apparel";
-import { getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
+import { getMerchantFeedMarkets, isApexMerchantStore, isKarivMerchantStore } from "@/lib/merchant-locales";
 import { karivEligibilityIssue } from "@/lib/kariv-gmc-policy";
 
 export type RuleSeverity = "error" | "warning";
@@ -74,6 +74,9 @@ export function checkStoreMerchantConfig(store: Store): RuleIssue[] {
     });
   }
 
+  // Apex Relay uses a public XML feed. It needs no API account or data source in ECOM.
+  if (isApexMerchantStore(store)) return issues;
+
   if (!store.google_merchant_id) {
     issues.push({
       field: "store",
@@ -112,7 +115,8 @@ type MerchantRuleProduct = Pick<Product,
 export function checkProductForMerchant(product: MerchantRuleProduct, store: Store): RuleIssue[] {
   const storeIssues = checkStoreMerchantConfig(store);
   const kariv = isKarivMerchantStore(store);
-  const effectiveMpn = kariv ? getKarivMerchantIdentifiers(product).mpn : resolveProductMpn(product);
+  const apex = isApexMerchantStore(store);
+  const effectiveMpn = apex ? apexMpn(product.mpn) : kariv ? getKarivMerchantIdentifiers(product).mpn : resolveProductMpn(product);
 
   if (product.status !== "active") {
     return [
@@ -240,11 +244,11 @@ export function checkProductForMerchant(product: MerchantRuleProduct, store: Sto
   }
 
   if (product.gtin) {
-    if (!(kariv ? isValidMerchantGtin(product.gtin) : isValidGtin(product.gtin))) {
+    if (!(kariv || apex ? isValidMerchantGtin(product.gtin) : isValidGtin(product.gtin))) {
       issues.push({
         field: "gtin",
         code: "invalid_gtin",
-        message: kariv
+        message: kariv || apex
           ? "Check the manufacturer's GTIN. It must contain 8, 12, 13 or 14 digits, have a valid check digit, and use an eligible GS1 prefix."
           : "GTIN should be 8, 12, 13, or 14 digits (UPC, EAN, JAN, ISBN-13, or ITF-14), no dashes or spaces.",
         severity: kariv ? "warning" : "error",
@@ -254,7 +258,9 @@ export function checkProductForMerchant(product: MerchantRuleProduct, store: Sto
     issues.push({
       field: "gtin",
       code: "no_identifier",
-      message: kariv
+      message: apex
+        ? "Check the exact variant’s manufacturer identifiers. The XML feed also checks verified storefront codes and omits unknown values."
+        : kariv
         ? "Check the manufacturer's identifiers for this watch. Supply its GTIN or its brand and documented part number when available."
         : "No GTIN, and no Brand+MPN pair, set - Google requires one of these, or the product must be explicitly marked as having no identifier. We'll mark it as having none, which can limit ad formats.",
       severity: "warning",

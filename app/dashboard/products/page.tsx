@@ -8,7 +8,7 @@ import { AddProductMenu } from "@/app/dashboard/products/add-product-menu";
 import { ProductTransferMenu } from "@/app/dashboard/products/product-transfer-menu";
 import { AllProductsTable, type CatalogEntry } from "@/app/dashboard/products/all-products-table";
 import { checkStoreMerchantConfig } from "@/lib/merchant-rules";
-import { isKarivMerchantStore } from "@/lib/merchant-locales";
+import { isApexMerchantStore, isKarivMerchantStore } from "@/lib/merchant-locales";
 import {
   parseProductPage,
   parseProductPageSize,
@@ -67,7 +67,8 @@ export default async function ProductsPage({
   ].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
   const storeIssues = checkStoreMerchantConfig(store);
-  const usesXmlFeed = isKarivMerchantStore(store);
+  const apex = isApexMerchantStore(store);
+  const usesXmlFeed = apex || isKarivMerchantStore(store);
 
   return (
     <MerchantSyncProvider key={store.id} mode={usesXmlFeed ? "feed" : storeIssues.length ? "setup" : "api"}>
@@ -82,7 +83,9 @@ export default async function ProductsPage({
         <div className="flex shrink-0 items-center gap-2">
           {usesXmlFeed ? (
             <Button variant="outline" asChild>
-              <Link href="/dashboard/market/google-merchant-center#product-sync">Google product sync</Link>
+              {apex
+                ? <Link href="/dashboard/market/xml-feed-urls">Google XML feed</Link>
+                : <Link href="/dashboard/market/google-merchant-center#product-sync">Google product sync</Link>}
             </Button>
           ) : (
             <BulkSyncButton productIds={productList.map(product => product.id)} />
