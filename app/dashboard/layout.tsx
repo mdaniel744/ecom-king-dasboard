@@ -3,6 +3,7 @@ import { BrandMark } from "@/components/dashboard/brand-mark";
 import { MobileSidebar } from "@/components/dashboard/mobile-sidebar";
 import { UserButton } from "@clerk/nextjs";
 import { getCurrentStore } from "@/lib/get-current-store";
+import { isKarivMerchantStore } from "@/lib/merchant-locales";
 import { isLocalDemoMode } from "@/lib/local-demo";
 
 export default async function DashboardLayout({
@@ -11,6 +12,7 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   const store = await getCurrentStore();
+  const kariv = isKarivMerchantStore(store) && !isLocalDemoMode;
 
   return (
     <div className="min-h-screen bg-background">
@@ -20,13 +22,13 @@ export default async function DashboardLayout({
           <BrandMark storeName={store.name} />
         </div>
         <div className="flex-1 overflow-y-auto py-4">
-          <DashboardNav />
+          <DashboardNav kariv={kariv} />
         </div>
       </aside>
 
       {/* Header */}
       <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-border bg-card px-4 md:ml-64">
-        <MobileSidebar storeName={store.name} />
+        <MobileSidebar kariv={kariv} storeName={store.name} />
         <div className="flex-1" />
         {isLocalDemoMode ? (
           <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">

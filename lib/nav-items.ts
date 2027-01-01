@@ -1,5 +1,6 @@
 import {
   LayoutDashboard,
+  ChartNoAxesCombined,
   Package,
   FolderTree,
   SlidersHorizontal,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 
 export type NavLink = {
+  karivOnly?: boolean;
   label: string;
   href: string;
   icon: LucideIcon;
@@ -55,6 +57,12 @@ export const navItems: NavItem[] = [
     label: "Market",
     icon: Store,
     children: [
+      {
+        label: "SEO dashboard",
+        href: "/dashboard/market/seo",
+        icon: ChartNoAxesCombined,
+        karivOnly: true,
+      },
       {
         label: "Google Merchant Center",
         href: "/dashboard/market/google-merchant-center",

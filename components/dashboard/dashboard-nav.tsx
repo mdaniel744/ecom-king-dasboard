@@ -13,7 +13,7 @@ function isRouteActive(pathname: string, href: string) {
     : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function DashboardNav({ onNavigate }: { onNavigate?: () => void }) {
+export function DashboardNav({ onNavigate, kariv = false }: { onNavigate?: () => void; kariv?: boolean }) {
   const pathname = usePathname();
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
@@ -82,7 +82,7 @@ export function DashboardNav({ onNavigate }: { onNavigate?: () => void }) {
 
               {isExpanded && (
                 <div id={submenuId} className="ml-5 mt-1 flex flex-col gap-1 border-l border-border pl-2">
-                  {item.children.map((child) => {
+                  {item.children.filter(child => !child.karivOnly || kariv).map((child) => {
                     const isActive = isRouteActive(pathname, child.href);
 
                     return (

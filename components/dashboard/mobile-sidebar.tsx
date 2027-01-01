@@ -13,7 +13,7 @@ import {
 import { DashboardNav } from "@/components/dashboard/dashboard-nav";
 import { BrandMark } from "@/components/dashboard/brand-mark";
 
-export function MobileSidebar({ storeName }: { storeName?: string }) {
+export function MobileSidebar({ storeName, kariv }: { storeName?: string; kariv?: boolean }) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -33,8 +33,8 @@ export function MobileSidebar({ storeName }: { storeName?: string }) {
           <SheetTitle className="sr-only">Navigation menu</SheetTitle>
           <BrandMark storeName={storeName} />
         </SheetHeader>
-        <div className="py-4">
-          <DashboardNav onNavigate={() => setOpen(false)} />
+        <div className="overflow-y-auto py-4">
+          <DashboardNav kariv={kariv} onNavigate={() => setOpen(false)} />
         </div>
       </SheetContent>
     </Sheet>
