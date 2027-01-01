@@ -13,6 +13,7 @@ export type Report = {
   analytics: AnalyticsRow[] | null;
   inventory: Awaited<ReturnType<typeof sitemapInventory>> | null;
   email: string | null;
+  searchQuotaProject: string | null;
   searchError: string | null;
   analyticsError: string | null;
   home: Inspection | null;

@@ -150,7 +150,9 @@ function dashboard({ demo = false, overrides = {}, products = [watch] } = {}) {
     "@/lib/seo/sitemaps": { sitemapInventory: track("sitemap", async () => ({ products })) },
     "@/lib/seo/analytics": { loadAnalytics: track("ga", async () => null) },
     "@/lib/seo/orders": { loadOrders: track("orders", async () => [{ orders: 1 }]) },
-    "@/lib/seo/google": { reportingEmail: track("email", () => "public@example.test") },
+    "@/lib/seo/google": { reportingInfo: track("reporting", () => ({
+      email: "public@example.test", searchQuotaProject: "ecom-king-500707",
+    })) },
     "next/navigation": { notFound: () => { throw new Error("404"); } },
     "react/jsx-runtime": { jsx: (_, props) => props.data },
     "./dashboard": { SeoDashboard: () => {} },
@@ -187,6 +189,8 @@ test("page sends the same complete Pacific dates to all sources without serializ
   assert.deepEqual(data.home.rows.map(r => r.url), paths("/"));
   assert.equal(data.analytics, null);
   assert.equal(data.analyticsError, null);
+  assert.equal(data.email, "public@example.test");
+  assert.equal(data.searchQuotaProject, "ecom-king-500707");
   assert.doesNotMatch(JSON.stringify(data), /private-store-field|smtp_pass/);
 });
 
@@ -200,6 +204,18 @@ test("Google failures keep available orders visible and omit raw provider errors
   assert.match(data.analyticsError, /quota/);
   assert.doesNotMatch(JSON.stringify(data), /private-provider-detail/);
   assert.equal(calls.some(([name]) => name === "inspect" || name === "property"), false);
+});
+
+test("Cloud setup errors identify the search project without recommending a property change", async () => {
+  for (const [code, fix] of [["project_denied", /serviceusage\.services\.use/], ["disabled", /Enable the Search Console API/]]) {
+    const fail = async () => { throw Object.assign(new Error("provider payload"), { status: 403, code }); };
+    const data = await dashboard({ overrides: { search: fail, ga: fail } }).page();
+    assert.match(data.searchError, fix);
+    assert.match(data.searchError, /ecom-king-500707/);
+    assert.doesNotMatch(data.searchError, /Restricted|read access/);
+    assert.doesNotMatch(data.analyticsError, /ecom-king-500707/);
+    assert.doesNotMatch(JSON.stringify(data), /provider payload/);
+  }
 });
 
 test("URL inspection accepts only explicit pages and listed products, deduplicating concurrent requests", async () => {

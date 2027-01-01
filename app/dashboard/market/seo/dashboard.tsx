@@ -130,7 +130,7 @@ function Connections({ data }: { data: Report }) {
     {[
       { name: "Google Search Console", ok: !!data.search, text: data.search ?
         data.search.property + " · Finalized Google web search results, grouped by search country and Pacific date." :
-        data.searchError + " Grant Restricted access to the reporting account for 24kariv.com and enable the Search Console API." },
+        data.searchError || "Search Console data is unavailable." },
       { name: "Kariv orders", ok: !!data.orders, text: data.orders ? "Binding orders by placement date in Pacific time and delivery country. Paid status reflects the current order record." : "Order data is unavailable. Check ECOM access and the order schema." },
       { name: "Storefront sitemaps", ok: !!data.inventory && data.inventory.counts.every(c => !c.totals.includes(null)), text: "Pages, products and content are counted directly from 24kariv.com every 15 minutes when viewed. A dash means the file was unavailable." },
       { name: "Google Analytics 4", ok: !!data.analytics, text: data.analytics ?
@@ -141,6 +141,7 @@ function Connections({ data }: { data: Report }) {
       <div><h3>{item.name}</h3><p>{item.text}</p></div>
       <span>{item.ok ? "Connected" : "Needs setup"}</span>
     </div>)}
+    <p className={ui.foot}>Search Console quota project · {data.searchQuotaProject || "Not configured"}</p>
     <p className={ui.foot}>Reporting account · {data.email || "Not configured"}</p>
   </section>;
 }
