@@ -3,18 +3,15 @@ import { KARIV_GLAMOUR_STORE_ID } from "@/lib/tenant-ids";
 import { loadKarivXmlInventory } from "@/lib/kariv-feed-inventory";
 import { selectKarivXmlOffers } from "@/lib/kariv-xml-copy";
 import { karivProductUrl } from "@/lib/kariv-product-url";
+import { metaDelivery } from "@/lib/kariv-meta-overrides";
 import { getMerchantFeedMarkets, KARIV_XML_LOCALES } from "@/lib/merchant-locales";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-const editions: Record<(typeof KARIV_XML_LOCALES)[number], [string, string]> = {
-  cs: ["Náramkové hodinky", "Doručení pouze do Německa."],
-  de: ["Armbanduhren", ""],
-  en: ["Wristwatches", "Delivery to Germany only."],
-  fr: ["Montres-bracelets", "Livraison en Allemagne uniquement."],
-  es: ["Relojes de pulsera", "Envíos solo a Alemania."],
+const editions: Record<(typeof KARIV_XML_LOCALES)[number], string> = {
+  cs: "Náramkové hodinky", de: "Armbanduhren", en: "Wristwatches", fr: "Montres-bracelets", es: "Relojes de pulsera",
 };
 
 function field(key: string, value: string | null | undefined, max = Infinity) {
@@ -32,7 +29,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
   }
   const query = new URL(request.url).searchParams;
   const locale = query.get("locale") ?? "de";
-  // Language selects the landing page. The only available shipping market is DE.
+  // Retain the scheduled primary URL. Country-specific availability uses the CSV overrides.
   if (!Object.hasOwn(editions, locale) || (query.get("market") ?? "DE") !== "DE" ||
       query.getAll("locale").length > 1 || query.getAll("market").length > 1) {
     return new Response("Unsupported catalog language or delivery market.", { status: 400, headers });
@@ -49,7 +46,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
     const inventory = await loadKarivXmlInventory(supabaseAdmin, KARIV_GLAMOUR_STORE_ID);
     const offers = selectKarivXmlOffers(inventory, locale);
     const home = "https://24kariv.com/" + (locale === "de" ? "" : locale);
-    const [category, delivery] = editions[locale as keyof typeof editions];
+    const category = editions[locale as keyof typeof editions];
+    const delivery = metaDelivery[locale as keyof typeof metaDelivery];
     const items = Array.from(offers.values(), ({ product, text, apparel, identifiers }) => {
       const base = karivProductUrl(product, text.slug);
       const url = locale === "de" ? base : home + new URL(base).pathname;
@@ -61,7 +59,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
       const fields = [
         field("id", product.id),
         field("title", text.name, 200),
-        field("description", delivery ? text.description + " " + delivery : text.description, 5000),
+        field("description", Array.from(text.description).slice(0, 5000 - delivery.length - 1).join("").trimEnd() + " " + delivery, 5000),
         field("link", url),
         field("image_link", product.images[0]),
         field("availability", "in stock"),

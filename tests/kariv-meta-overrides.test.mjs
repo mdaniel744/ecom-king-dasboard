@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildMetaOverrides } from "../lib/kariv-meta-overrides.ts";
+import { buildMetaOverrides, metaDelivery } from "../lib/kariv-meta-overrides.ts";
 
 function watch(id = "watch-1") {
   return {
@@ -32,7 +32,7 @@ test("German localization keeps one Czech primary ID and escapes CSV without cat
   const input = inventory(watch(), unknown);
   const original = structuredClone(input);
   assert.deepEqual(buildMetaOverrides(input, "DE", "language", "de", true), {
-    csv: 'id,override,title,description\r\nwatch-1,de_DE,"Submariner ""Date"", 41 mm","Schönes Zifferblatt. Mit Box. Lieferung nur nach Deutschland."\r\n',
+    csv: 'id,override,title,description\r\nwatch-1,de_DE,"Submariner ""Date"", 41 mm","Schönes Zifferblatt. Mit Box. ' + metaDelivery.de + '"\r\n',
     count: 1, missing: 0,
   });
   assert.deepEqual(buildMetaOverrides(input, "DE", "country", "de", true), {
@@ -45,17 +45,19 @@ test("German localization keeps one Czech primary ID and escapes CSV without cat
 test("language overrides are shared across markets and include no stock or price fields", () => {
   const input = inventory(watch());
   for (const [market, locale, code, color, delivery] of [
-    ["AT", "de", "de_DE", "Schönes", "Lieferung nur nach Deutschland."],
-    ["CZ", "cs", "cs_CZ", "Černá", "Doručení pouze do Německa."],
-    ["FR", "fr", "fr_XX", "Noir", "Livraison en Allemagne uniquement."],
-    ["ES", "es", "es_XX", "Negro", "Envíos solo a Alemania."],
-    ["CH", "fr", "fr_XX", "Noir", "Livraison en Allemagne uniquement."],
-    ["CH", "en", "en_XX", "Black", "Delivery to Germany only."],
+    ["AT", "de", "de_DE", "Schönes", "Der Händler übernimmt alle Schweizer Einfuhrkosten."],
+    ["CZ", "cs", "cs_CZ", "Černá", "Veškeré náklady na dovoz do Švýcarska hradí prodejce."],
+    ["FR", "fr", "fr_XX", "Noir", "Le vendeur prend en charge tous les frais d’importation en Suisse."],
+    ["ES", "es", "es_XX", "Negro", "El vendedor cubre todos los gastos de importación a Suiza."],
+    ["CH", "fr", "fr_XX", "Noir", "Le vendeur prend en charge tous les frais d’importation en Suisse."],
+    ["CH", "en", "en_XX", "Black", "The dealer covers all Swiss import charges."],
   ]) {
     const { csv } = buildMetaOverrides(input, market, "language", locale, false);
     assert.ok(csv.startsWith("id,override,title,description\r\nwatch-1," + code + ","));
     assert.ok(csv.includes(color));
     assert.ok(csv.includes(delivery));
+    assert.ok(csv.includes(metaDelivery[locale]));
+    assert.ok(csv.includes("Ceut") && csv.includes("Melill"));
     assert.doesNotMatch(csv, /price|stock|https:|EUR|secret|private/);
   }
   assert.equal(buildMetaOverrides(input, "DE", "language", "de", true).csv,
@@ -66,6 +68,8 @@ test("paused and planned markets explicitly suppress availability, keeping EUR a
   const input = inventory(watch());
   for (const [country, locale] of [["DE", "de"], ["AT", "de"], ["FR", "fr"], ["ES", "es"], ["CZ", "cs"], ["CH", "de"], ["CH", "fr"]]) {
     const prefix = locale === "de" ? "" : "/" + locale;
+    const active = buildMetaOverrides(input, country, "country", locale, true);
+    assert.equal(active.csv.split("\r\n")[1], "watch-1," + country + ',"9700.00 EUR","9250.50 EUR","in stock",https://24kariv.com' + prefix + "/product/submariner-mit-box");
     const { csv } = buildMetaOverrides(input, country, "country", locale, false);
     assert.equal(csv.split("\r\n")[1], "watch-1," + country + ',"9700.00 EUR","9250.50 EUR","out of stock",https://24kariv.com' + prefix + "/product/submariner-mit-box");
   }
@@ -114,13 +118,14 @@ test("spreadsheet-safe copy preserves Unicode, maximum lengths, the shipping not
   item.text.slug = "//evil.invalid";
   const input = inventory(item);
   const language = () => buildMetaOverrides(input, "DE", "language", "de", true).csv;
-  assert.ok(language().includes(",'=NOW(),\"'@Watch Lieferung nur nach Deutschland.\""));
+  assert.ok(language().includes(",'=NOW(),\"'@Watch " + metaDelivery.de + "\""));
   assert.match(buildMetaOverrides(input, "DE", "country", "de", true).csv, /https:\/\/24kariv\.com\/product\/original\r\n$/);
   item.text.name = "⌚".repeat(250);
   item.text.description = "🕰".repeat(5500);
-  const [, , title, description] = language().split("\r\n")[1].split(",");
+  const [, , title, ...pieces] = language().split("\r\n")[1].split(",");
+  const description = pieces.join(",");
   assert.equal(Array.from(title).length, 200);
   assert.equal(Array.from(description.slice(1, -1)).length, 5000);
-  assert.match(description, /Lieferung nur nach Deutschland\."$/);
+  assert.ok(description.endsWith(metaDelivery.de + '"'));
   assert.ok(description.isWellFormed());
 });

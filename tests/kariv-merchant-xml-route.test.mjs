@@ -21,6 +21,7 @@ import { editorOriginRows } from "../lib/kariv-merchant-text-origin.ts";
 import * as inventory from "../lib/kariv-public-inventory.ts";
 import * as feedInventory from "../lib/kariv-feed-inventory.ts";
 import * as xmlCopy from "../lib/kariv-xml-copy.ts";
+import * as metaOverrides from "../lib/kariv-meta-overrides.ts";
 import { karivFeedAccount } from "../lib/kariv-feed-account.ts";
 import * as transactions from "../lib/kariv-transactional-listings.ts";
 import * as links from "../lib/kariv-product-url.ts";
@@ -83,6 +84,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
     "@/lib/kariv-gmc-guard": { karivGmcQuotaThreshold: () => guard.karivGmcQuotaThreshold(options.threshold) },
     "@/lib/kariv-feed-inventory": feedInventory,
     "@/lib/kariv-xml-copy": xmlCopy,
+    "@/lib/kariv-meta-overrides": metaOverrides,
     "@/lib/supabase-admin": { supabaseAdmin: { rpc(fn, args) {
       assert.equal(fn, "kariv_invoice_checkout_ready_dealers");
       assert.equal(args.p_store_id, KARIV_GLAMOUR_STORE_ID);
@@ -171,18 +173,18 @@ test("Meta uses plain product fields while Google retains structured text and de
     assert.equal(xml.match(/<item>/g)?.length, 1);
     assert.doesNotMatch(xml, /structured_|trained_algorithmic_media|external_seller_id|dealer_user_id|dealer-approval|English watch/);
     const fields = {
-      id: "watch", title: "Deutsche Uhr & Armband", description: "Deutsche Beschreibung der Uhr mit blauem Zifferblatt und originalem Armband.",
+      id: "watch", title: "Deutsche Uhr & Armband", description: "Deutsche Beschreibung der Uhr mit blauem Zifferblatt und originalem Armband. " + metaOverrides.metaDelivery.de,
       link: "https://24kariv.com/product/deutsche-uhr", image_link: "https://watches.example/watch.jpg",
       availability: "in stock", condition: "used", price: "90.00 EUR", sale_price: "75.00 EUR", brand: "Brand",
     };
     for (const [key, value] of Object.entries(fields)) assert.equal(parsed[key], value, key);
   }
   for (const [query, title, dial, shipping] of [
-    ["?locale=cs", "Hodinky Brand DA-100", "Ciferník", "Doručení pouze do Německa."],
-    ["?market=DE&locale=cs", "Hodinky Brand DA-100", "Ciferník", "Doručení pouze do Německa."],
-    ["?market=DE&locale=en", "Brand DA-100 watch", "Dial", "Delivery to Germany only."],
-    ["?market=DE&locale=fr", "Montre Brand DA-100", "Cadran", "Livraison en Allemagne uniquement."],
-    ["?market=DE&locale=es", "Reloj Brand DA-100", "Esfera", "Envíos solo a Alemania."],
+    ["?locale=cs", "Hodinky Brand DA-100", "Ciferník", "Pojištěná doprava zdarma do Česka"],
+    ["?market=DE&locale=cs", "Hodinky Brand DA-100", "Ciferník", "Pojištěná doprava zdarma do Česka"],
+    ["?market=DE&locale=en", "Brand DA-100 watch", "Dial", "Free insured delivery to Germany"],
+    ["?market=DE&locale=fr", "Montre Brand DA-100", "Cadran", "Livraison assurée gratuite en France métropolitaine"],
+    ["?market=DE&locale=es", "Reloj Brand DA-100", "Esfera", "Envío asegurado gratuito a España"],
   ]) {
     const locale = new URLSearchParams(query).get("locale");
     const response = await meta(query);
@@ -191,6 +193,7 @@ test("Meta uses plain product fields while Google retains structured text and de
     const xml = await response.text();
     assert.ok(xml.includes(title) && xml.includes(dial), locale);
     assert.ok(xml.includes(shipping), locale);
+    assert.ok(xml.includes(metaOverrides.metaDelivery[locale]), locale);
     assert.ok(xml.includes(`https://24kariv.com/${locale}/product/deutsche-uhr`));
     assert.ok(xml.includes("75.00 EUR") && xml.includes("<g:id>watch</g:id>"));
     assert.doesNotMatch(xml, /Deutsche Beschreibung|English description|ceske-hodinky|CZK|g:structured_/);

@@ -85,14 +85,49 @@ test("authorization and checkout checks run before accessing any market storage"
   }
 });
 
-test("market controls cannot enable foreign shipping, inject file paths or change the live currency", async () => {
-  const { saveMetaMarket, calls } = setup();
-  for (const code of market.markets.filter(code => code !== "DE")) {
+test("all six countries can use live EUR stock independently without changing the shared feed labels", async () => {
+  const { saveMetaMarket, readMarkets } = setup();
+  const before = structuredClone(kariv);
+  for (const code of market.markets) {
     const enabled = { ...market.newMarket(code), enabled: true };
-    assert.equal(market.validMarket(code, enabled), false);
-    assert.equal(market.canSell(code, true, enabled), false);
-    assert.ok((await saveMetaMarket(code, enabled)).error);
+    assert.equal(market.validMarket(code, enabled), true);
+    assert.equal(market.canSell(code, true, enabled), true);
+    assert.equal(market.canSell(code, false, enabled), false);
+    const { saved } = await saveMetaMarket(code, enabled);
+    assert.equal(saved.enabled, true);
+    assert.equal((await readMarkets())[code].enabled, true);
+    const disabledStore = setup({ store: { ...kariv, google_feed_labels: ["FR"] } });
+    assert.ok((await disabledStore.saveMetaMarket(code, enabled)).error);
   }
+  const active = await readMarkets();
+  assert.equal(Object.values(active).filter(setting => setting.enabled).length, 6);
+  await saveMetaMarket("FR", { ...active.FR, enabled: false });
+  const after = await readMarkets();
+  assert.equal(after.FR.enabled, false);
+  for (const code of market.markets.filter(code => code !== "FR")) assert.deepEqual(after[code], active[code]);
+  assert.deepEqual(kariv, before);
+});
+
+test("existing CHF and CZK drafts stay paused until an owner chooses EUR and live stock", async () => {
+  for (const [code, currency, locale] of [["CH", "CHF", "fr"], ["CZ", "CZK", "cs"]]) {
+    const { saveMetaMarket, readMarket } = setup();
+    const planned = { ...market.newMarket(code), currency, locale, source: "123456789" };
+    const { saved } = await saveMetaMarket(code, planned);
+    assert.deepEqual(await readMarket(code), saved);
+    assert.equal(market.canSell(code, true, saved), false);
+    const invalid = { ...saved, enabled: true };
+    assert.equal(market.canSell(code, true, invalid), false);
+    assert.ok((await saveMetaMarket(code, invalid)).error);
+    assert.deepEqual(await readMarket(code), saved);
+    const live = (await saveMetaMarket(code, { ...invalid, currency: "EUR" })).saved;
+    assert.equal(market.canSell(code, true, live), true);
+    assert.equal(live.source, planned.source);
+    assert.equal(live.locale, locale);
+  }
+});
+
+test("market controls reject invalid paths, locales and live currencies", async () => {
+  const { saveMetaMarket, calls } = setup();
   assert.equal(market.canSell("DE", false, germany), false);
   assert.equal(market.canSell("DE", true, germany), true);
   assert.equal(market.canSell("DE", true, { ...germany, currency: "CHF" }), false);

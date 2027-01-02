@@ -7,6 +7,7 @@ import ts from "typescript";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as locales from "../lib/merchant-locales.ts";
+import * as metaMarkets from "../lib/kariv-meta-markets.ts";
 import { KARIV_GLAMOUR_STORE_ID } from "../lib/tenant-ids.js";
 
 const require = createRequire(import.meta.url);
@@ -128,6 +129,8 @@ test("the Kariv-only Facebook & Instagram page lists five Meta feeds from one ca
   const reads = [], languages = [];
   const html = await xmlPage(kariv, "standard", { meta: true, reads, languages });
   assert.match(html, /Market management/);
+  assert.match(html, /Free insured delivery to 6 countries/);
+  assert.doesNotMatch(html, /Delivery to Germany only/);
   const codes = ["cs", "de", "en", "fr", "es"];
   assert.deepEqual(reads, [kariv.id]);
   assert.deepEqual(languages.sort(), [...codes].sort());
@@ -359,4 +362,42 @@ test("Kariv checks only the saved primary API source with a read-only Google req
   }
   assert.deepEqual(api.requests, []);
   assert.deepEqual(api.writes, []);
+});
+
+test("Facebook market editors expose six independent availability controls, localized checks and EUR-only live stock", () => {
+  const { MarketManager } = load("../app/dashboard/market/facebook/market-manager.tsx", {
+    "@/lib/kariv-meta-markets": metaMarkets,
+    "lucide-react": { BadgeCheck: "svg", ChevronDown: "svg", Copy: "svg", Download: "svg", ExternalLink: "svg", RefreshCw: "svg" },
+  });
+  const initial = Object.fromEntries(metaMarkets.markets.map(code => [code, metaMarkets.newMarket(code)]));
+  const render = canEdit => renderToStaticMarkup(createElement(MarketManager, {
+    initial, canEdit, storeId: kariv.id, counts: { de: 20, cs: 20, fr: 20, es: 18, en: 19 },
+  }));
+  const html = render(true);
+  assert.equal(html.match(/>Save settings<\/button>/g)?.length, 6);
+  assert.equal(html.match(/Check feeds<\/button>/g)?.length, 6);
+  assert.equal(html.match(/Country feed availability<select(?![^>]* disabled=)/g)?.length, 6);
+  assert.equal(html.match(/>Use live stock<\/option>/g)?.length, 6);
+  for (const code of metaMarkets.markets) {
+    assert.ok(html.includes("meta.csv?type=country&amp;market=" + code));
+  }
+  for (const lang of ["de","es","fr"]) assert.ok(html.includes("meta.csv?type=language&amp;locale=" + lang));
+  assert.doesNotMatch(html, /meta\.csv\?type=language&amp;locale=cs|Awaiting delivery|Delivery is unavailable/);
+  assert.match(html, /Czech primary report/);
+  assert.match(html, /Swiss checkout is in EUR/);
+  assert.match(html, /Customs clearance/);
+  assert.match(html, /1–3 business days in transit/);
+  assert.match(html, /3–7 business days in transit/);
+  assert.match(html, /metropolitan France/);
+  assert.match(html, /Canary Islands, Ceuta and Melilla/);
+  initial.CH.currency = "CHF";
+  initial.CZ.currency = "CZK";
+  initial.AT.locale = "en";
+  const plans = render(true);
+  assert.equal(plans.match(/Country feed availability<select[^>]* disabled=/g)?.length, 2);
+  assert.equal(plans.match(/Select EUR to use live stock/g)?.length, 2);
+  assert.match(plans, /meta\.csv\?type=language&amp;locale=en/);
+  const viewer = render(false);
+  assert.equal(viewer.match(/Country feed availability<select[^>]* disabled=/g)?.length, 6);
+  assert.doesNotMatch(viewer, />Save settings<\/button>/);
 });

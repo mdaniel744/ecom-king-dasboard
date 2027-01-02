@@ -63,7 +63,7 @@ export default async function FacebookCatalogPage() {
                   href="https://business.facebook.com/commerce/878646781880321/data_sources/2599781193846449/?business_id=2128267981111900">Primary import report</a>
               </p> : <p role="alert" className="mt-1 text-sm text-destructive">Could not verify the catalog. Refresh to try again.</p>}
             </div>
-            <span className="rounded-lg bg-muted px-3 py-2 text-sm font-medium">EUR · Delivery to Germany only</span>
+            <span className="rounded-lg bg-muted px-3 py-2 text-sm font-medium">EUR · Free insured delivery to 6 countries</span>
           </div>
         </section>
         {settings ? <MarketManager storeId={store.id} initial={settings} counts={summary?.matched ?? {}}
@@ -71,7 +71,7 @@ export default async function FacebookCatalogPage() {
           <p className="rounded-xl border p-4 text-sm" role="alert">Market settings are unavailable. Refresh to try again. The primary XML feed is independent.</p>}
         <details className="overflow-hidden rounded-xl border bg-card shadow-sm">
           <summary className="cursor-pointer px-5 py-4 font-semibold">Full XML feeds · 5 languages</summary>
-          <p className="px-5 pb-4 text-sm text-muted-foreground">The scheduled Czech XML owns the inventory. Use the country and language files above to localize the same watches. Adding a second full feed can overwrite products.</p>
+          <p className="px-5 pb-4 text-sm text-muted-foreground">The scheduled Czech XML supplies the inventory. Keep its existing DE parameter for all six markets. Use the country and language files above to localize the same watches. Adding a second full feed can overwrite products.</p>
           <KarivXmlFeeds storeId={store.id} counts={summary?.counts ?? {}} destination="meta" />
         </details>
         <Link className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4"

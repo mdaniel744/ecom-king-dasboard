@@ -14,9 +14,9 @@ export async function saveMetaMarket(code: string, value: MarketConfig) {
   if (!isKarivMerchantStore(store) || store.owner_user_id !== userId)
     return { error: "Only the Kariv store owner can change market settings." };
   if (!isMarket(code) || !validMarket(code, value))
-    return { error: "Check the language, currency and source ID. Only Germany supports delivery." };
+    return { error: "Check the language, currency and source ID. Live inventory requires EUR." };
   if (value.enabled && !getMerchantFeedMarkets(store).includes("DE"))
-    return { error: "German delivery is currently disabled." };
+    return { error: "Enable the DE feed in Delivery Markets before using live inventory." };
   try {
     const saved = await writeMarket(code, value);
     if (!saved) return { error: "Settings changed. Refresh this page before saving again." };

@@ -89,19 +89,23 @@ test("Meta CSV accepts each translation independently of market availability", a
   assert.equal(calls.length, 5);
 });
 
-test("only Germany can be active even if every market is enabled in settings and delivery labels", async () => {
-  const { request, calls } = fixture({ enabled: true, delivery: Object.keys(localeByMarket) });
+test("each enabled EUR country can use live stock with the existing DE feed setting", async () => {
+  const { request, calls } = fixture({ enabled: true, delivery: ["DE"] });
   for (const [market, locale] of Object.entries(localeByMarket)) {
     const response = await request("type=country&market=" + market);
     assert.equal(response.status, 200, market);
     assert.equal(response.headers.get("content-language"), locale);
-    assert.equal(response.headers.get("x-feed-state"), market === "DE" ? "enabled" : "held");
-    assert.deepEqual(calls.at(-1), { market, type: "country", locale, active: market === "DE" });
+    assert.equal(response.headers.get("x-feed-state"), "enabled");
+    assert.deepEqual(calls.at(-1), { market, type: "country", locale, active: true });
   }
-  for (const options of [{ enabled: false }, { currency: "CHF" }, { delivery: ["FR"] }]) {
+  for (const options of [{ enabled: false }, { currency: "CHF" }, { currency: "CZK" }, { delivery: ["FR"] }]) {
     const paused = fixture(options);
-    assert.equal((await paused.request("type=country&market=DE")).status, 200);
-    assert.equal(paused.calls[0].active, false);
+    for (const market of Object.keys(localeByMarket)) {
+      const response = await paused.request("type=country&market=" + market);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("x-feed-state"), "held");
+      assert.equal(paused.calls.at(-1).active, false);
+    }
   }
 });
 

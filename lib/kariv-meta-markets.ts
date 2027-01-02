@@ -30,17 +30,17 @@ export function newMarket(market: Market): MarketConfig {
 }
 
 export function validMarket(market: Market, value: unknown): value is MarketConfig {
-  if (!value || typeof value !== "object") return false;
+  if (!isMarket(market) || !value || typeof value !== "object") return false;
   const v = value as Partial<MarketConfig>;
   return isLocale(v.locale) && choices[market].includes(v.locale) &&
-    typeof v.enabled === "boolean" && (!v.enabled || market === "DE") &&
+    typeof v.enabled === "boolean" && (!v.enabled || v.currency === "EUR") &&
     (v.currency === "EUR" || (market === "CH" && v.currency === "CHF") || (market === "CZ" && v.currency === "CZK")) &&
     typeof v.source === "string" && /^(?:[1-9][0-9]{4,23})?$/.test(v.source) &&
     typeof v.revision === "string" && (v.revision === "" || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v.revision));
 }
 
-export function canSell(market: Market, germanCheckout: boolean, setting: MarketConfig) {
-  return market === "DE" && germanCheckout && setting.enabled === true && setting.currency === "EUR";
+export function canSell(market: Market, feedEnabled: boolean, setting: MarketConfig) {
+  return feedEnabled && validMarket(market, setting) && setting.enabled && setting.currency === "EUR";
 }
 
 export const metaSources = "https://business.facebook.com/commerce/878646781880321/data_sources/";

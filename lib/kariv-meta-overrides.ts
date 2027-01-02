@@ -3,13 +3,16 @@ import { selectKarivXmlOffers } from "./kariv-xml-copy.ts";
 
 type Inventory = Parameters<typeof selectKarivXmlOffers>[0];
 
-const languages = {
-  de: ["de_DE", "Lieferung nur nach Deutschland."],
-  cs: ["cs_CZ", "Doručení pouze do Německa."],
-  fr: ["fr_XX", "Livraison en Allemagne uniquement."],
-  es: ["es_XX", "Envíos solo a Alemania."],
-  en: ["en_XX", "Delivery to Germany only."],
-} as const;
+const languages = { de: "de_DE", cs: "cs_CZ", fr: "fr_XX", es: "es_XX", en: "en_XX" } as const;
+
+// Primary XML and shared language overrides must describe the same service.
+export const metaDelivery = {
+  de: "Kostenloser versicherter Versand nach Deutschland, Tschechien, Österreich, Frankreich (nur europäisches Staatsgebiet), Spanien (außer Kanaren, Ceuta und Melilla) und in die Schweiz. Der Händler übernimmt alle Schweizer Einfuhrkosten.",
+  cs: "Pojištěná doprava zdarma do Česka, Německa, Rakouska, evropské části Francie, Španělska (kromě Kanárských ostrovů, Ceuty a Melilly) a Švýcarska. Veškeré náklady na dovoz do Švýcarska hradí prodejce.",
+  fr: "Livraison assurée gratuite en France métropolitaine, en Allemagne, en Tchéquie, en Autriche, en Espagne (hors Canaries, Ceuta et Melilla) et en Suisse. Le vendeur prend en charge tous les frais d’importation en Suisse.",
+  es: "Envío asegurado gratuito a España (excepto Canarias, Ceuta y Melilla), Alemania, Chequia, Austria, Francia metropolitana y Suiza. El vendedor cubre todos los gastos de importación a Suiza.",
+  en: "Free insured delivery to Germany, the Czech Republic, Austria, metropolitan France, Spain (excluding the Canary Islands, Ceuta and Melilla) and Switzerland. The dealer covers all Swiss import charges.",
+} satisfies Record<keyof typeof languages, string>;
 
 // One logical line per watch. Protect text opened in spreadsheets as well as
 // escaping CSV delimiters. Identifiers are validated separately and never rewritten.
@@ -38,7 +41,8 @@ export function buildMetaOverrides(
       !Object.hasOwn(languages, locale) || (type !== "country" && type !== "language")) {
     throw new Error("Unsupported Meta catalog localization.");
   }
-  const [languageCode, delivery] = languages[locale as keyof typeof languages];
+  const languageCode = languages[locale as keyof typeof languages];
+  const delivery = metaDelivery[locale as keyof typeof languages];
   const primary = selectKarivXmlOffers(inventory, "cs");
   const localized = locale === "cs" ? primary : selectKarivXmlOffers(inventory, locale);
   const lines = [type === "language" ? "id,override,title,description" : "id,override,price,sale_price,availability,link"];
