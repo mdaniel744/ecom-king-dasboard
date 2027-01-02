@@ -389,7 +389,7 @@ export function SettingsForm({
               <FieldInfo
                 title={isKariv ? "Product authoring language" : "Content Language"}
                 description={isKariv
-                  ? "Choose the language used to write the original product titles and descriptions. Merchant Center receives the German version."
+                  ? "Choose the language used to write the original product titles and descriptions. The API uses German. Each XML feed has its own language."
                   : "The language you actually write your product titles and descriptions in - your store's source language. Not a list: this is the one language everything starts in, before translation. To also submit listings in other languages, check them under Translation below; to sell into more countries, use Delivery Markets below."}
               />
             </div>
@@ -423,7 +423,7 @@ export function SettingsForm({
         <CardHeader>
           <CardTitle className="text-base">Delivery Markets</CardTitle>
           <p className="text-sm text-muted-foreground">
-            {isKariv ? "Select the countries you deliver to and their pricing settings. German Google Merchant listings use the Germany (DE) market." : <>
+            {isKariv ? "Select the countries you deliver to and their pricing settings. All Kariv XML feeds use Germany (DE) and EUR, regardless of language." : <>
             Every country you can actually deliver a product to. Each product gets submitted to
             Google once per market, in every language checked below under Translation — so a store
             with 2 markets and 3 languages sends 6 listings per product. Base your markets on where
@@ -917,8 +917,23 @@ function FeedUrlCard({ store }: { store: Store }) {
     if (!isKariv) setBrowserOrigin(window.location.origin);
   }, [isKariv]);
 
-  // A fetch scheduled in Merchant Center must work outside a dashboard preview.
-  const origin = isKariv ? "https://mycontainergmbh.com" : browserOrigin;
+  if (isKariv) {
+    return (
+      <Card id="xml-feed-urls" className="scroll-mt-6">
+        <CardHeader>
+          <CardTitle className="text-base">XML Feed URLs</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Kariv has a separate XML URL for German, English, Czech, French and Spanish. Avoid submitting the same German offers through both the API and XML.
+          </p>
+          <Link href="/dashboard/market/xml-feed-urls" className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline underline-offset-4">
+            View XML feed URLs
+          </Link>
+        </CardHeader>
+      </Card>
+    );
+  }
+
+  const origin = browserOrigin;
   const markets = getMerchantFeedMarkets(store);
   const locales = [...new Set(getMerchantFeedLocales(store, [store.google_content_language, ...(store.enabled_locales ?? [])]))];
 
@@ -946,29 +961,20 @@ function FeedUrlCard({ store }: { store: Store }) {
   return (
     <Card id="xml-feed-urls" className="scroll-mt-6">
       <CardHeader>
-        <CardTitle className="text-base">{isKariv ? "Germany product feed" : "XML Feed URLs"}</CardTitle>
+        <CardTitle className="text-base">XML Feed URLs</CardTitle>
         <p className="text-sm text-muted-foreground">
-          {isKariv ? (
-            "Use this URL for a scheduled German file feed only if you are not syncing the same watches through the API. Choose one primary source per watch."
-          ) : <>
           Alternative to the API sync — matches it exactly, including translated text and correct
           links per language. One URL per market/language combination below; add each one as its
           own separate data source in Google Merchant Center → Settings → Data sources → Add
           product source → Scheduled fetch. No GCP registration required for this method.
-          </>}
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
-        {isKariv && rows.length === 0 && (
-          <p className="text-sm">
-            Enable Germany in <Link className="underline" href="/dashboard/market/delivery-markets">Delivery Markets</Link> to activate the feed.
-          </p>
-        )}
         {rows.map((row) => (
           <div key={row.key} className="space-y-1">
             <p className="text-xs font-medium text-muted-foreground">
-              {isKariv ? "Germany (DE) / German (de)" : `${row.market} / ${row.locale}`}
-              {!isKariv && row.locale === store.google_content_language ? " (source)" : ""}
+              {`${row.market} / ${row.locale}`}
+              {row.locale === store.google_content_language ? " (source)" : ""}
             </p>
             <div className="flex gap-2">
               <Input aria-label={`XML feed URL for ${row.market} in ${row.locale}`} readOnly value={row.url} className="font-mono text-xs" />
@@ -982,11 +988,6 @@ function FeedUrlCard({ store }: { store: Store }) {
                 {copiedKey === row.key ? "Copied!" : "Copy"}
               </Button>
             </div>
-            {isKariv && row.url && (
-              <a href={row.url} target="_blank" rel="noreferrer" className="text-sm text-primary underline">
-                Open XML feed
-              </a>
-            )}
           </div>
         ))}
       </CardContent>

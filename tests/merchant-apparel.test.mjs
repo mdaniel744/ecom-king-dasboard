@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { compileFunction } from "node:vm";
 import ts from "typescript";
 import * as karivLinks from "../lib/kariv-product-url.ts";
+import * as xmlCopy from "../lib/kariv-xml-copy.ts";
 import * as apparel from "../lib/merchant-apparel.ts";
 import * as apexOptions from "../lib/apex-options.ts";
 import * as karivPricing from "../lib/kariv-listing-pricing.mjs";
@@ -131,6 +132,7 @@ test("XML feed keeps the full catalog when a legacy product uses Women as its sa
   const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
     "@/lib/apex-options": apexOptions,
     "@/lib/kariv-feed-inventory": {},
+    "@/lib/kariv-xml-copy": xmlCopy,
     "@/lib/merchant-locales": merchantLocales,
     "@/lib/kariv-gmc-policy": {}, "@/lib/kariv-gmc-guard": {},
     "@/lib/kariv-marketplace-dealers": {}, "@/lib/kariv-merchant-offers": {}, "@/lib/kariv-public-inventory": {},
@@ -310,6 +312,7 @@ test("Apex XML preserves selected links, canonical models, options, verified ide
   const feed = loadModule("../app/api/feeds/[storeId]/google.xml/route.ts", {
     "@/lib/apex-options": apexOptions, "@/lib/supabase-admin": { supabaseAdmin: db },
     "@/lib/kariv-feed-inventory": {}, "@/lib/kariv-gmc-policy": {}, "@/lib/kariv-gmc-guard": {},
+    "@/lib/kariv-xml-copy": xmlCopy,
     "@/lib/kariv-marketplace-dealers": {}, "@/lib/kariv-public-inventory": {},
     "@/lib/merchant-locales": merchantLocales, "@/lib/merchant-apparel": apparel,
     "@/lib/product-identifiers": identifiers, "@/lib/merchant-translations": { MerchantTranslationError: class extends Error {} },

@@ -15,26 +15,39 @@ const item = '<item><m:id>watch&amp;band</m:id><m:title>A &amp; B</m:title>' +
   '<m:price>100.00 EUR</m:price><m:availability>in_stock</m:availability>' +
   '<m:color>Blau</m:color><m:gender>unisex</m:gender><m:age_group>adult</m:age_group>' +
   '<m:link>' + link + '</m:link><m:canonical_link>' + link + '</m:canonical_link></item>';
-const feed = (items) => '<rss xmlns:m="http://base.google.com/ns/1.0"><channel><language>de</language>' + items + '</channel></rss>';
+const feed = (items) => '<rss xmlns:m="http://base.google.com/ns/1.0"><channel><link>https://24kariv.com/</link><language>de</language>' + items + '</channel></rss>';
+const localized = (xml, locale) => locale === "de" ? xml : xml
+  .replace("<language>de</language>", "<language>" + locale + "</language>")
+  .replace("https://24kariv.com/</link>", "https://24kariv.com/" + locale + "</link>")
+  .replaceAll("/product/", "/" + locale + "/product/")
+  .replaceAll("Blau", { en: "Blue", fr: "Bleu", cs: "Modrá", es: "Azul" }[locale]);
 
 test("public verifier parses real XML and fails invalid offers and additional country feeds", async (t) => {
   let xml = feed(item);
   let allMarkets = false;
+  let frenchOverride;
   const server = createServer((req, res) => {
     const params = new URL(req.url, "http://localhost").searchParams;
-    const supported = (!params.has("market") || params.get("market") === "DE") && (!params.has("locale") || params.get("locale") === "de");
+    const locale = params.get("locale") ?? "de";
+    const supported = (params.get("market") ?? "DE") === "DE" && ["de","en","cs","fr","es"].includes(locale)
+      && params.getAll("locale").length <= 1 && params.getAll("market").length <= 1;
     if (!supported && !allMarkets) {
       res.writeHead(400, { "Content-Type": "text/plain" }).end("Unsupported market/language");
       return;
     }
-    res.writeHead(200, { "Content-Type": "application/xml" }).end(xml);
+    res.writeHead(200, { "Content-Type": "application/xml", "Content-Language": locale })
+      .end(locale === "fr" && frenchOverride ? frenchOverride : localized(xml, locale));
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
   const args = [script, "--verify", "--base=http://127.0.0.1:" + server.address().port];
   const { stdout } = await run(process.execPath, args);
-  assert.equal(JSON.parse(stdout.split("\n")[0]).uniqueIds, 1);
+  const reports = stdout.trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(reports[0].uniqueIds, 1);
+  assert.deepEqual(reports.filter(row => row.status === 200).map(row => new URL(row.url).searchParams.get("locale")),
+    ["de", "en", "cs", "fr", "es", null]);
+  assert.ok(reports.filter(row => row.status !== 200).every(row => row.status === 400 && row.valid));
   const markedTitle = "<m:structured_title><m:digital_source_type>trained_algorithmic_media</m:digital_source_type>" +
     "<m:content>A &amp; B</m:content></m:structured_title>";
   const structuredItem = item.replace("<m:title>A &amp; B</m:title>", markedTitle)
@@ -61,6 +74,27 @@ test("public verifier parses real XML and fails invalid offers and additional co
       return true;
     });
   }
+  xml = feed(item);
+  const french = localized(xml, "fr");
+  for (const [invalid, diagnostic] of [
+    [french.replace("<language>fr", "<language>de"), /Expected one French RSS/],
+    [french.replace("/fr</link>", "/fr/</link>"), /Incorrect French homepage link/],
+    [french.replaceAll("/fr/product/", "/product/"), /invalid French product/],
+    [french.replaceAll("meine-uhr", "ma-montre"), /different product slug/],
+    [french.replace("100.00 EUR", "101.00 EUR"), /differs from the German feed for price/],
+    [french.replace("100.00 EUR", "100.00 USD"), /invalid EUR price/],
+    [french.replace("<m:price>", "<m:sale_price>999.00 EUR</m:sale_price><m:price>"), /invalid EUR sale price/],
+    [french.replace("<m:price>", "<m:external_seller_id>other</m:external_seller_id><m:price>"), /differs from the German feed for external_seller_id/],
+    [french.replace("watch&amp;band", "other"), /absent from the German feed/],
+  ]) {
+    frenchOverride = invalid;
+    await assert.rejects(run(process.execPath, args), error => error.code === 1 && diagnostic.test(error.stdout));
+  }
+  xml = feed(item + item.replace("watch&amp;band", "other").replaceAll("meine-uhr", "zweite-uhr"));
+  frenchOverride = french;
+  const partial = await run(process.execPath, args);
+  assert.match(partial.stdout, /other is missing from the French feed/);
+  frenchOverride = undefined;
   xml = feed(item);
   allMarkets = true;
   await assert.rejects(run(process.execPath, args), { code: 1 });

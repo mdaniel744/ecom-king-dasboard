@@ -20,6 +20,7 @@ import * as offers from "../lib/kariv-merchant-offers.ts";
 import { editorOriginRows } from "../lib/kariv-merchant-text-origin.ts";
 import * as inventory from "../lib/kariv-public-inventory.ts";
 import * as feedInventory from "../lib/kariv-feed-inventory.ts";
+import * as xmlCopy from "../lib/kariv-xml-copy.ts";
 import { karivFeedAccount } from "../lib/kariv-feed-account.ts";
 import * as transactions from "../lib/kariv-transactional-listings.ts";
 import * as links from "../lib/kariv-product-url.ts";
@@ -80,6 +81,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
     "@/lib/merchant-api-client": {}, "@/lib/kariv-product-url": links, "@/lib/kariv-marketplace-dealers": dealers, "@/lib/kariv-merchant-offers": offers, "@/lib/kariv-public-inventory": inventory, "@/lib/kariv-gmc-policy": policy,
     "@/lib/kariv-gmc-guard": { karivGmcQuotaThreshold: () => guard.karivGmcQuotaThreshold(options.threshold) },
     "@/lib/kariv-feed-inventory": feedInventory,
+    "@/lib/kariv-xml-copy": xmlCopy,
     "@/lib/supabase-admin": { supabaseAdmin: { rpc(fn, args) {
       assert.equal(fn, "kariv_invoice_checkout_ready_dealers");
       assert.equal(args.p_store_id, KARIV_GLAMOUR_STORE_ID);
@@ -188,9 +190,53 @@ test("Kariv labels only the emitted German AI Merchant override, independently p
   }
 });
 
-test("other markets, other languages and ambiguous parameters cannot generate Kariv XML", async () => {
+test("five Kariv XML languages share the storefront slug, dealer, price and stock, while API locales stay German", async t => {
+  const mode = process.env.KARIV_GMC_ACCOUNT_MODE;
+  t.after(() => { process.env.KARIV_GMC_ACCOUNT_MODE = mode; });
+  const { db, request } = await fixture();
+  assert.deepEqual(locales.getMerchantFeedLocales({id: KARIV_GLAMOUR_STORE_ID}, ["en", "cs", "fr", "es"]), ["de"]);
+  await db.from("products").update({ sale_price: 75, google_product_category: "Armbanduhren" }).eq("id", "watch");
+  process.env.KARIV_GMC_ACCOUNT_MODE = "multi-seller";
+  const byLocale = {de:"Blau", en:"Blue", cs:"Modrá", fr:"Bleu", es:"Azul"};
+  const sellers = new Set();
+  for (const [locale, color] of Object.entries(byLocale)) {
+    const response = await request("?market=DE&locale=" + locale);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Content-Language"), locale);
+    const xml = await response.text();
+    new SaxesParser({ xmlns: true }).write(xml).close();
+    const prefix = "https://24kariv.com" + (locale === "de" ? "" : "/" + locale);
+    const url = prefix + "/product/deutsche-uhr";
+    assert.ok(xml.includes("<language>" + locale + "</language>"));
+    assert.equal(xml.match(/<item>/g)?.length, 1);
+    assert.ok(xml.includes("<g:id>watch</g:id>"));
+    assert.ok(xml.includes("<g:link>" + url + "</g:link>"));
+    assert.ok(xml.includes("<g:canonical_link>" + url + "</g:canonical_link>"));
+    assert.ok(xml.includes("<g:color>" + color + "</g:color>"), locale);
+    assert.ok(xml.includes("<g:price>90.00 EUR</g:price>") && xml.includes("<g:sale_price>75.00 EUR</g:sale_price>"));
+    const seller = xml.match(/<g:external_seller_id>([^<]+)</)?.[1];
+    assert.ok(seller?.startsWith("kariv-"));
+    sellers.add(seller);
+    if (locale !== "de") {
+      assert.doesNotMatch(xml, /Deutsche Beschreibung|Armbanduhren|English description|ceske-hodinky/);
+      assert.match(xml, /Brand DA-100/);
+    }
+  }
+  assert.equal(sellers.size, 1);
+  process.env.KARIV_GMC_ACCOUNT_MODE = "standard";
+  for (const locale of Object.keys(byLocale)) {
+    const xml = await (await request("?locale=" + locale)).text();
+    assert.ok(xml.includes("<language>" + locale + "</language>"));
+    assert.doesNotMatch(xml, /<item>|<g:external_seller_id>/);
+  }
+  process.env.KARIV_GMC_ACCOUNT_MODE = "multi-seller";
+  await db.from("products").update({ stock_quantity: 0 }).eq("id", "watch");
+  assert.doesNotMatch(await (await request("?locale=es")).text(), /<item>/);
+});
+
+test("unsupported markets, languages and ambiguous parameters cannot generate Kariv XML", async () => {
   const { request, reads } = await fixture();
-  for (const query of ["?locale=en", "?market=AT", "?locale=cs&market=CZ", "?locale=de&locale=en", "?market=DE&market=CZ"]) {
+  for (const query of ["?locale=it", "?locale=cz", "?market=AT", "?locale=cs&market=CZ", "?locale=de&locale=en", "?market=DE&market=CZ"]) {
     assert.equal((await request(query)).status, 400, query);
   }
   assert.ok(!reads.includes("products"));

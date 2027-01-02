@@ -8,10 +8,15 @@ const storeId = KARIV_GLAMOUR_STORE_ID;
 const base = process.argv.find((arg) => arg.startsWith("--base="))?.slice(7) || "https://mycontainergmbh.com";
 const details = process.argv.includes("--details");
 const googleNamespace = "http://base.google.com/ns/1.0";
-const googleFields = new Set(["id", "title", "description", "link", "price", "availability", "canonical_link",
+const googleFields = new Set(["id", "title", "description", "link", "price", "sale_price", "availability", "canonical_link",
   "color", "material", "gender", "age_group", "gtin", "mpn", "identifier_exists", "external_seller_id"]);
+const languages = { de: "German", en: "English", cs: "Czech", fr: "French", es: "Spanish" };
+const storefront = "https://24kariv.com";
+const stableFields = ["price", "sale_price", "external_seller_id", "gtin", "mpn", "identifier_exists", "gender", "age_group"];
 
-function inspectXml(xml) {
+function inspectXml(xml, locale = "de") {
+  const prefix = locale === "de" ? "" : "/" + locale;
+  const productRoot = storefront + prefix + "/product/";
   const parser = new SaxesParser({ xmlns: true });
   const path = [];
   const offers = new Map();
@@ -22,8 +27,10 @@ function inspectXml(xml) {
   let field = "";
   let structured = "";
   let language = "";
+  let channelLink = "";
   const append = (value) => {
     if (field === "language") language += value;
+    else if (field === "channelLink") channelLink += value;
     else if (field) item[field] += value;
   };
   parser.on("text", append);
@@ -33,6 +40,7 @@ function inspectXml(xml) {
     const location = path.join("/");
     if (location === "rss/channel") channelCount++;
     if (location === "rss/channel/language") field = "language";
+    if (location === "rss/channel/link") field = "channelLink";
     if (location === "rss/channel/item") {
       itemCount++;
       item = {};
@@ -63,16 +71,21 @@ function inspectXml(xml) {
       delete item[structured + "Children"];
       structured = "";
     }
-    if (path.length === 4 || path.join("/") === "rss/channel/language") field = "";
+    if (path.length === 4 || path.length === 3) field = "";
     if (path.join("/") === "rss/channel/item") {
       const id = item.id?.trim();
       const label = id || "Item " + itemCount;
       if (!id || offers.has(id)) errors.push(label + " has a missing or duplicate g:id");
       if (!item.title?.trim() || !item.description?.trim()) errors.push(label + " lacks a title or description");
-      if (!/^https:\/\/24kariv\.com\/product\/[^/?#\s]+$/.test(item.link) || item.canonical_link !== item.link) {
-        errors.push(label + " has an invalid German product or canonical link");
+      const slug = item.link?.startsWith(productRoot) ? item.link.slice(productRoot.length) : "";
+      if (!/^[^/?#\\\s]+$/.test(slug) || slug === "." || slug === ".." || item.canonical_link !== item.link) {
+        errors.push(label + " has an invalid " + languages[locale] + " product or canonical link");
       }
       if (!/^\d+\.\d{2} EUR$/.test(item.price) || !(parseFloat(item.price) > 0)) errors.push(label + " has an invalid EUR price");
+      if (item.sale_price !== undefined && (!/^\d+\.\d{2} EUR$/.test(item.sale_price) ||
+          !(parseFloat(item.sale_price) > 0 && parseFloat(item.sale_price) < parseFloat(item.price)))) {
+        errors.push(label + " has an invalid EUR sale price");
+      }
       if (item.availability !== "in_stock") errors.push(label + " is not in stock");
       if (!item.color?.trim() ||
           !["male","female","unisex"].includes(item.gender) ||
@@ -88,37 +101,65 @@ function inspectXml(xml) {
     path.pop();
   });
   parser.write(xml).close();
-  const germanChannel = channelCount === 1 && language.trim() === "de";
-  if (!germanChannel) errors.push("Expected one German RSS channel");
+  const validChannel = channelCount === 1 && language.trim() === locale;
+  if (!validChannel) errors.push("Expected one " + languages[locale] + " RSS channel");
+  if (channelLink.trim() !== storefront + (prefix || "/")) errors.push("Incorrect " + languages[locale] + " homepage link");
   if (!itemCount && !process.argv.includes("--inventory")) errors.push("The published feed is empty; verify against inventory");
-  return { itemCount, offers, errors, germanChannel };
+  return { itemCount, offers, errors, warnings: [], validChannel };
+}
+
+function compareOffers(result, germanOffers, locale) {
+  const localizedRoot = storefront + (locale === "de" ? "" : "/" + locale);
+  for (const [id, item] of result.offers) {
+    const reference = germanOffers.get(id);
+    if (!reference) {
+      result.errors.push(id + " is absent from the German feed");
+      continue;
+    }
+    if (item.link !== localizedRoot + reference.link?.slice(storefront.length)) result.errors.push(id + " has a different product slug");
+    for (const key of stableFields) {
+      if (reference[key] !== item[key]) result.errors.push(id + " differs from the German feed for " + key);
+    }
+  }
+  // A translation can be withheld when the watch facts cannot be localized safely.
+  // The bare URL must always be an exact alias for the German feed.
+  const missing = locale === "de" ? result.errors : result.warnings;
+  for (const id of germanOffers.keys()) {
+    if (!result.offers.has(id)) missing.push(id + " is missing from the " + languages[locale] + " feed");
+  }
 }
 
 async function auditPublic() {
   const feed = new URL("/api/feeds/" + storeId + "/google.xml", base);
   let verified = true;
   let canonicalOffers;
-  for (const [query, supported] of [
-    ["?market=DE&locale=de", true], ["", true], ["?market=DE&locale=en", false],
-    ["?market=CZ&locale=de", false], ["?market=CZ&locale=cs", false],
+  for (const [query, locale] of [
+    ...Object.keys(languages).map(lang => ["?market=DE&locale=" + lang, lang]),
+    ["", "de"], ["?market=DE&locale=cz"], ["?market=DE&locale=it"], ["?market=CZ&locale=de"],
+    ["?market=CZ&locale=cs"], ["?market=FR&locale=fr"], ["?market=ES&locale=es"],
+    ["?market=DE&locale=en&locale=cs"], ["?market=DE&market=FR&locale=fr"],
   ]) {
     const url = feed.href + query;
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(75000) });
+      const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(75000) });
       const contentType = response.headers.get("content-type") || "";
       const xmlType = /^(?:application\/(?:rss\+)?xml|text\/xml)(?:;|$)/i.test(contentType);
       let result;
-      if (supported && response.status === 200 && xmlType) {
-        result = inspectXml(await response.text());
-        if (query) canonicalOffers = result.offers;
+      if (locale && response.status === 200 && xmlType) {
+        result = inspectXml(await response.text(), locale);
+        const header = response.headers.get("content-language");
+        if (header && header !== locale) result.errors.push("Incorrect Content-Language");
+        if (locale === "de" && query) canonicalOffers = result.offers;
+        else if (canonicalOffers) compareOffers(result, canonicalOffers, locale);
       } else {
         await response.body?.cancel();
       }
-      const valid = supported ? !!result && !result.errors.length : [400, 404, 410].includes(response.status) && !xmlType;
+      const valid = locale ? !!result && !result.errors.length : [400, 404, 410].includes(response.status) && !xmlType;
       verified &&= valid;
       console.log(JSON.stringify({ url, status: response.status, contentType, valid,
         ...(result && { items: result.itemCount, uniqueIds: result.offers.size, errorCount: result.errors.length,
-          errors: details ? result.errors : result.errors.slice(0, 5) }) }));
+          errors: details ? result.errors : result.errors.slice(0, 5), warningCount: result.warnings.length,
+          warnings: details ? result.warnings : result.warnings.slice(0, 5) }) }));
     } catch (error) {
       verified = false;
       console.error(JSON.stringify({ url, valid: false, error: error.message }));
@@ -160,7 +201,7 @@ async function checkProductionRollout() {
     throw new Error("The current German XML feed could not be verified.");
   }
   const live = inspectXml(await response.text());
-  if (!live.germanChannel || live.itemCount !== live.offers.size) throw new Error("Expected a German RSS channel with distinct offer IDs.");
+  if (!live.validChannel || live.itemCount !== live.offers.size) throw new Error("Expected a German RSS channel with distinct offer IDs.");
   const removed = [...live.offers.keys()].filter(id => !offers.has(id));
   if (removed.length) throw new Error(`Invoice checkout would remove ${removed.length} of ${live.itemCount} live offers. The published feed has not been changed.`);
 }

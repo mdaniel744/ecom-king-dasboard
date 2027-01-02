@@ -30,21 +30,57 @@ function load(path, mocks = {}) {
   return module.exports;
 }
 
-test("the dashboard exposes one copyable public German feed URL even before hydration or outside production", () => {
+const xmlDirectory = "../app/dashboard/market/xml-feed-urls";
+function xmlPage(store, mode = "standard") {
+  const { KarivXmlFeeds } = load(`${xmlDirectory}/kariv-xml-feeds.tsx`, { "lucide-react": { Check: "svg", Copy: "svg", ExternalLink: "svg" } });
+  const { default: Page } = load(`${xmlDirectory}/page.tsx`, {
+    "@/lib/get-current-store": { getCurrentStore: async () => store },
+    "@/lib/kariv-feed-account": { karivFeedAccount: () => ({ mode }) },
+    "@/app/dashboard/settings/settings-form": { SettingsForm: ({ section }) => createElement("form", null, section) },
+    "./kariv-xml-feeds": { KarivXmlFeeds },
+    "next/link": { default: "a" },
+  });
+  return Page({ searchParams: Promise.resolve({}) }).then(renderToStaticMarkup);
+}
+
+test("Kariv offers five production XML URLs before hydration without enabling exports or extra countries", async () => {
+  const html = await xmlPage({ ...kariv, google_feed_labels: ["DE", "CZ"], google_content_language: "en", enabled_locales: ["de", "cs"] });
+  assert.equal(html.match(/<input\b/g)?.length, 5);
+  assert.equal(html.match(/>Copy URL<\/button>/g)?.length, 5);
+  for (const code of ["de", "en", "cs", "fr", "es"]) {
+    const url = `https://mycontainergmbh.com/api/feeds/${kariv.id}/google.xml?market=DE&amp;locale=${code}`;
+    assert.ok(html.includes(`value="${url}"`));
+    assert.ok(html.includes(`href="${url}"`));
+    assert.ok(html.includes(`data-flag="${code}"`));
+  }
+  assert.doesNotMatch(html, /market=CZ/);
+  assert.match(html, /Product exports are paused/);
+  assert.match(html, /German XML feed to avoid duplicates/);
+  assert.match(html, /href="\/dashboard\/market\/google-merchant-center#api-data-source"/);
+  assert.match(html, /Check German feed readiness/);
+  assert.doesNotMatch(await xmlPage(kariv, "multi-seller"), /Product exports are paused/);
+});
+
+test("Kariv respects the Germany delivery requirement and leaves other stores on the existing form", async () => {
+  const disabled = await xmlPage({ ...kariv, google_feed_labels: ["CZ"] });
+  assert.match(disabled, /Enable Germany/);
+  assert.doesNotMatch(disabled, /google\.xml/);
+  const other = await xmlPage(otherStore);
+  assert.match(other, /<form>xml-feed-urls<\/form>/);
+  assert.doesNotMatch(other, /24kariv|mycontainergmbh|Product exports are paused/);
+});
+
+test("Kariv's feed card points to the dedicated language list", () => {
   const { SettingsForm } = load("../app/dashboard/settings/settings-form.tsx", {
     "@/components/ui/card": { Card: "section", CardTitle: "h2", CardHeader: "header", CardContent: "div" },
-    "@/components/ui/button": { Button: "button" },
-    "@/components/ui/input": { Input: "input" },
+    "next/link": { default: "a" },
   });
   const html = renderToStaticMarkup(createElement(SettingsForm, {
-    store: { ...kariv, google_feed_labels: ["DE", "CZ"], google_content_language: "en", enabled_locales: ["de", "cs"] },
+    store: { ...kariv, google_content_language: "de", enabled_locales: ["de", "cs"] },
     section: "xml-feed-urls",
   }));
-  const url = `https://mycontainergmbh.com/api/feeds/${kariv.id}/google.xml?market=DE&amp;locale=de`;
-  assert.equal(html.match(/<input\b/g)?.length, 1);
-  assert.ok(html.includes(`value="${url}"`));
-  assert.ok(html.includes(`href="${url}"`));
-  assert.match(html, />Copy<\/button>/);
+  assert.match(html, /href="\/dashboard\/market\/xml-feed-urls"/);
+  assert.doesNotMatch(html, /Germany product feed/);
 });
 
 test("stale Kariv single and bulk sync actions return feed instructions before accessing Supabase or Google", async () => {

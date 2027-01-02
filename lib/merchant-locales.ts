@@ -161,6 +161,9 @@ export function isKarivMerchantStore(store: Pick<Store, "id">): boolean {
   return store.id === KARIV_GLAMOUR_STORE_ID;
 }
 
+// XML file languages are independent from the API push and delivery markets.
+export const KARIV_XML_LOCALES = ["de", "en", "cs", "fr", "es"] as const;
+
 export function getMerchantFeedLocales(store: Pick<Store, "id">, locales: string[], market?: string): string[] {
   if (store.id === OLBORG_STORE_ID && market) {
     return locales.filter(locale => locale.trim().toUpperCase() === market);

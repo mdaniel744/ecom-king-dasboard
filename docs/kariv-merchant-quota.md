@@ -1,10 +1,16 @@
-# Kariv’s German Merchant Center feed
+# Kariv Merchant Center feeds
 
-The ECOM dashboard generates a complete RSS/XML product file from Kariv’s Supabase inventory on each successful fetch. In ECOM, select **Kariv → Market → XML Feed URLs** and copy the Germany feed. The same address serves future updates.
+In ECOM, select **Kariv → Market → XML Feed URLs**. Each address serves a current XML snapshot of the eligible inventory. Choose the content language that matches the file. Delivery remains **Germany (DE)** and prices are in **EUR** for every language. Selecting French, for example, links shoppers to the French storefront and does not enable delivery to France.
 
-```text
-https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/google.xml?market=DE&locale=de
-```
+| Language | XML source | Storefront |
+| --- | --- | --- |
+| German (de) | [German XML](https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/google.xml?market=DE&locale=de) | `24kariv.com/` |
+| English (en) | [English XML](https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/google.xml?market=DE&locale=en) | `24kariv.com/en` |
+| Czech (cs) | [Czech XML](https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/google.xml?market=DE&locale=cs) | `24kariv.com/cs` |
+| French (fr) | [French XML](https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/google.xml?market=DE&locale=fr) | `24kariv.com/fr` |
+| Spanish (es) | [Spanish XML](https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/google.xml?market=DE&locale=es) | `24kariv.com/es` |
+
+**Check the account mode and offer count before scheduling.** The standard account mode keeps publication paused. A successfully fetched empty file can remove offers from an existing source.
 
 ## Set up an API data source in ECOM
 
@@ -18,14 +24,14 @@ In **Market → Google Merchant Center → Product sync**, select **Check produc
 
 When the seller account and checkout are ready, select **Sync eligible watches**. Keep the page open during the sync. ECOM refreshes the inventory and source ownership for every group of up to five. It only submits eligible German offers, skips conflicting primary sources and never deletes offers. Use **Retry remaining** for incomplete batches. **Refresh counts** reads the processed products again after Google has had time to process them.
 
-This is a manual sync. Run it again after catalog changes. Review stale offers separately in Merchant Center. Avoid scheduling an XML feed for the same offer IDs while using the API.
+This is a manual sync. Run it again after catalog changes. Review stale offers separately in Merchant Center. Use either the German XML file or the German API source for the same German offers. Publishing an XML address does not change existing API settings.
 
-## Connect the file in Merchant Center
+## Connect files in Merchant Center
 
-1. In the account that owns `24kariv.com`, open **Settings → Data sources**. Check whether a scheduled Kariv Germany file already exists. If it does, update its URL and reuse it.
-2. If you need a source, select **Add product source → Add products from a file** and choose the option to enter a file link. Paste the dashboard URL. Select **German**, **Germany**, and feed label **DE** where offered. Set a regular fetch schedule and save. The URL accepts an anonymous HTTPS request.
-3. Request an update from the source and review its processing result. Check the fetch time, number of products read, rejected products and a sample watch’s ID, German landing page and EUR price. Google reports processing and product approval separately.
-4. After Google successfully processes this file, review any former Kariv API source, duplicate scheduled files and automatically added products. Retire only confirmed redundant sources in the correct Merchant account. The dashboard cannot change sources registered separately in Google.
+1. In the account that owns `24kariv.com`, open **Settings → Data sources**. Check the current sources for each language. Reuse an existing scheduled file for that language where possible.
+2. When exports are enabled, open the XML address and verify it contains eligible watches. For a new language, select **Add product source → Add products from a file** and enter the file URL. Match the language to the table, choose **Germany** and use **DE** as the feed label where offered. Set the fetch schedule and save. Each URL supports anonymous HTTPS requests.
+3. Request an update from each source. Check the processed and rejected product counts, sample offer IDs, landing page language and EUR prices. Processing and product approval are separate.
+4. Review any redundant sources in Merchant Center before making changes. ECOM does not remove previously registered sources.
 
 [Google Merchant Center Help – Add products from a file](https://support.google.com/merchants/answer/12158380)
 
@@ -33,7 +39,7 @@ This is a manual sync. Run it again after catalog changes. Review stale offers s
 
 Check **Market → XML Feed URLs → Check German feed readiness** for current eligibility. Every offer needs color, age group, gender and a dealer with an active checkout route. The 352 historical offer IDs have no exemption. An address in place of a seller name must be corrected and verified before publication. The feed uses case material and dial color ahead of ambiguous import fields. Only the disputed IW500107 listing (cacafa00-9e0f-40e9-b67e-57fe011aad36) and Q622656J listing (4cacce1b-7463-46c9-846a-b97e0841a87a) have manual description holds. Other watches with the same references remain eligible if they pass the usual checks. Remove each hold only once the source record, landing page and Merchant copy have been reconciled.
 
-The default `standard` mode and legacy `unconfirmed` mode publish a German RSS channel with zero offers. This can withdraw **all** previously submitted watches on Google’s next successful fetch. Coordinate changes with Merchant Center support and check the current source before release. Do not change account modes to bypass a suspension. [Google’s marketplace account guidance](https://support.google.com/merchants/answer/15108683)
+The default `standard` mode and legacy `unconfirmed` mode publish RSS channels with zero offers in all five languages. This can withdraw **all** previously submitted watches on Google’s next successful fetch. Coordinate changes with Merchant Center support and check the current source before release. Do not change account modes to bypass a suspension. [Google’s marketplace account guidance](https://support.google.com/merchants/answer/15108683)
 
 The XML feed and Merchant API both check `kariv_invoice_checkout_ready_dealers` for each dealer's ability to accept an invoice order. The storefront separately verifies bank details before releasing payment instructions or collecting funds.
 
@@ -45,15 +51,15 @@ Use `single-seller` **only if the receiving Merchant Center account has been con
 | --- | --- |
 | Identity | Each eligible watch contributes one offer. Its `g:id` is the original Supabase product UUID and survives title, SKU, slug and stock edits. |
 | Publication | Only active watches belonging to a currently approved independent dealer on Kariv can appear. The latest dealer application controls approval. Unassigned watches, marketplace-owned watches and conflicting seller assignments are excluded. Offers also require positive stock and availability for sale. |
-| Product data | The German landing page must have a meaningful title and description, an identified brand, a model or reference, a condition and a usable product photograph. A listing whose public URL collides with another eligible listing is excluded. Both Merchant links point directly to `https://24kariv.com/product/{slug}`. |
-| Prices | The file uses the stored EUR amounts shown on the German product page. Watches priced in another currency are excluded. A qualifying sale price must be positive and lower than the regular price. |
-| Missing translations | The feed uses recorded German listing copy, an explicitly German source listing, or a revision-matched reviewed German edition. A title or Merchant-specific override alone cannot qualify a product. |
+| Product data | The German landing page must have a meaningful title and description, an identified brand, a model or reference, a condition and a usable product photograph. A listing whose public URL collides with another eligible listing is excluded. Both Merchant links use the same product slug. The German URL is `https://24kariv.com/product/{slug}`. Other languages use `https://24kariv.com/{locale}/product/{slug}`. |
+| Prices | All files use the same stored EUR amounts shown on the product pages. Watches priced in another currency are excluded. A qualifying sale price must be positive and lower than the regular price. |
+| Missing translations | The feed uses recorded German listing copy, an explicitly German source listing, or a revision-matched reviewed German edition. A title or Merchant-specific override alone cannot qualify a product. Other editions use localized watch facts and can omit an offer when its facts cannot be localized reliably. |
 
 Inventory changes appear in the file on its next request. Google reflects removals after its next successful fetch and processing. The dashboard’s Kariv product and bulk actions no longer push products to Google. Changing sources may leave old offers visible until their original source is retired and Google processes the change.
 
 ## Verify and troubleshoot
 
-From the dashboard checkout, run the public feed check with dependencies installed. It checks the deployed URL without Google or Supabase credentials.
+With project dependencies installed, run the public check from the ECOM project directory. It checks the five language files, the default German URL and unsupported market and language combinations without Google or Supabase credentials.
 
 ```sh
 node scripts/audit-merchant-feed-languages.mjs --verify

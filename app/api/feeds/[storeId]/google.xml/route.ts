@@ -6,7 +6,8 @@ import type { Product, Store } from "@/lib/types";
 import { apexMpn, resolveProductMpn } from "@/lib/product-identifiers";
 import { loadMerchantTranslationRows, MerchantTranslationError } from "@/lib/merchant-translations";
 import { merchantApparelXml } from "@/lib/merchant-apparel";
-import { getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
+import { getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore, KARIV_XML_LOCALES } from "@/lib/merchant-locales";
+import { localizeKarivXmlOffer } from "@/lib/kariv-xml-copy";
 import { isKarivEligible } from "@/lib/kariv-gmc-policy";
 import { resolveListingDealerId } from "@/lib/kariv-marketplace-dealers";
 import { loadKarivRows } from "@/lib/kariv-public-inventory";
@@ -18,6 +19,10 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const ERROR_HEADERS = { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" };
+
+const watchLabels: Record<typeof KARIV_XML_LOCALES[number], string> = {
+  de: "Armbanduhren", en: "Wristwatches", cs: "Náramkové hodinky", fr: "Montres-bracelets", es: "Relojes de pulsera",
+};
 
 function escapeXml(str: string): string {
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -84,7 +89,7 @@ async function generateFeed(request: Request, storeId: string) {
 
   const allowedMarkets = getMerchantFeedMarkets(store).map((value) => value.trim().toUpperCase());
   const market = (searchParams.get("market") || allowedMarkets[0] || "").trim().toUpperCase();
-  const allowedLocales = getMerchantFeedLocales(store, [
+  const allowedLocales: readonly string[] = kariv ? KARIV_XML_LOCALES : getMerchantFeedLocales(store, [
     store.google_content_language, ...(store.enabled_locales ?? []), ...(store.google_push_locales ?? []),
   ], market).map((value) => value.trim().toLowerCase());
   const locale = (searchParams.get("locale") || allowedLocales[0] || "").trim().toLowerCase();
@@ -93,6 +98,8 @@ async function generateFeed(request: Request, storeId: string) {
     return new Response("This language or delivery market is not configured for the store.", { status: 400, headers: ERROR_HEADERS });
   }
 
+  const localizedKariv = kariv && locale !== "de";
+  const watchLabel = kariv ? watchLabels[locale as keyof typeof watchLabels] : null;
   const apex = await apexOptions(storeId,store.domain,locale,market);
   const inventory = kariv ? await loadKarivFeedInventory(supabaseAdmin, storeId) : null;
   const products: Product[] = inventory?.products ?? [];
@@ -112,7 +119,9 @@ async function generateFeed(request: Request, storeId: string) {
   }
 
   const categoryQuery = () => supabaseAdmin.from("categories").select("id, name, parent_id").eq("store_id", storeId);
-  const { data: categories, error: categoryError } = kariv
+  const { data: categories, error: categoryError } = localizedKariv
+    ? { data: [], error: null }
+    : kariv
     ? { data: await loadKarivRows((after) => {
       const query = categoryQuery();
       return (after ? query.gt("id", after) : query).order("id").limit(500);
@@ -147,11 +156,12 @@ async function generateFeed(request: Request, storeId: string) {
     return parentName ? `${parentName} > ${name}` : name;
   }
 
-  const storeUrl = kariv ? "https://24kariv.com/" : store.domain.startsWith("http")
+  const storeUrl = kariv ? "https://24kariv.com/" + (localizedKariv ? locale : "") : store.domain.startsWith("http")
     ? store.domain
     : `https://${store.domain}`;
 
   const brands = inventory?.brands ?? new Map<string, string>();
+  const localizedOffers: NonNullable<typeof inventory>["offers"] = new Map();
   const feedText = new Map<string, TranslatedFields>();
   let skipped: Record<string, number> = {};
   let dealerInventoryCount = 0;
@@ -159,11 +169,21 @@ async function generateFeed(request: Request, storeId: string) {
   if (inventory) {
     const { dealers } = inventory;
     dealerInventoryCount = products.filter((product) => dealers.has(resolveListingDealerId(product)) && isKarivEligible(product)).length;
-    skipped = inventory.skipped;
-    translatedProducts = Array.from(inventory.offers.values(), ({ product, text }) => {
-      feedText.set(product.id, text);
-      return product;
-    });
+    skipped = { ...inventory.skipped };
+    translatedProducts = [];
+    // Start with the exact same approved offers as the German source. A language
+    // may omit an incomplete translation, but cannot introduce another seller.
+    for (const [id, offer] of inventory.offers) {
+      const translated = localizeKarivXmlOffer(offer, locale,
+        brands.get(offer.product.brand_id || "") || offer.product.brand);
+      if (!translated) {
+        skipped.localization = (skipped.localization || 0) + 1;
+        continue;
+      }
+      feedText.set(id, translated.text);
+      localizedOffers.set(id, translated);
+      translatedProducts.push(translated.product);
+    }
   } else {
     const eligible = products.filter((p) => p.images?.length > 0 && (!apex || apex.has(p.id)));
     if (apex && !eligible.length) throw new Error("Apex Relay inventory did not match the feed");
@@ -186,16 +206,18 @@ async function generateFeed(request: Request, storeId: string) {
       const text = feedText.get(p.id)!;
       const variant = apex?.get(p.id);
       if (variant && (variant.sku !== p.sku || p.currency !== "USD")) throw new Error("Apex Relay variant mismatch");
-      const link = variant ? "https://www.apexrelaysports.com" + variant.path : buildProductLink(store as Store, p, locale, text.slug);
+      const baseLink = variant ? "https://www.apexrelaysports.com" + variant.path : buildProductLink(store as Store, p, locale, text.slug);
+      // All five editions share the German canonical slug, including percent encoding.
+      const link = localizedKariv ? storeUrl + new URL(baseLink).pathname : baseLink;
       const canonical = variant ? link.split("?")[0] : link;
       const option = variant?.variantOption;
-      const offer = inventory?.offers.get(p.id);
+      const offer = localizedOffers.get(p.id);
       const gtin = variant ? (apexGtin(variant.gtin) ?? apexGtin(p.gtin)) : offer ? offer.identifiers.gtin : p.gtin;
       const effectiveMpn = variant ? (apexMpn(variant.mpn) ?? apexMpn(p.mpn)) : offer ? offer.identifiers.mpn : resolveProductMpn(p);
       const brand = (p.brand_id && brands.get(p.brand_id)) || p.brand;
       const identifierExists = variant ? undefined : offer ? offer.identifiers.identifierExists : (gtin || (brand && effectiveMpn)) ? "yes" : "no";
-      const productType = breadcrumb(p.category_id);
-      const category = p.google_product_category || variant?.category;
+      const productType = localizedKariv ? watchLabel : breadcrumb(p.category_id);
+      const category = localizedKariv && !/^\d+$/.test(p.google_product_category || "") ? null : p.google_product_category || variant?.category;
       const available = variant ? (variant.available && p.stock_quantity > 0) : p.status === "active";
       const title = variant ? text.name.replace(/ · Size (Expiry \d{4}|Over The Head|Behind The Head|(?:Hytera|Motorola) .+)$/, " · $1") : text.name;
       const additionalImages = (p.images ?? []).slice(1, 10);
@@ -245,13 +267,13 @@ async function generateFeed(request: Request, storeId: string) {
     const unexpectedlyEmpty = dealerInventoryCount > 0 && !items.length;
     const metrics = {
       event: exceeded ? "kariv_gmc_quota_exceeded" : unexpectedlyEmpty ? "kariv_gmc_xml_empty" : "kariv_gmc_xml_generated",
-      scanned: products.length, generated: items.length, emitted: exceeded ? 0 : items.length,
+      locale, market, scanned: products.length, generated: items.length, emitted: exceeded ? 0 : items.length,
       skipped: products.length - items.length, exclusions: skipped, threshold,
       accountMode: inventory?.account.mode, productsNeedingCorrections: inventory?.corrections.length,
     };
     if (exceeded) {
       console.error(JSON.stringify(metrics));
-      throw new Error("German XML feed exceeds GMC_QUOTA_THRESHOLD.");
+      throw new Error("Kariv XML feed exceeds GMC_QUOTA_THRESHOLD.");
     }
     if (unexpectedlyEmpty) console.warn(JSON.stringify(metrics));
     else console.info(JSON.stringify(metrics));
@@ -263,7 +285,7 @@ async function generateFeed(request: Request, storeId: string) {
 <title>${cdata(store.name)}</title>
 <link>${cdata(storeUrl)}</link>
 <language>${escapeXml(locale)}</language>
-<description>${cdata(`Product feed for ${store.name} — ${locale} / ${market}`)}</description>
+<description>${cdata(watchLabel ? `${store.name} - ${watchLabel}` : `Product feed for ${store.name} - ${locale} / ${market}`)}</description>
 ${items.join("")}
 </channel>
 </rss>`;
