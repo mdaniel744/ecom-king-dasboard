@@ -26,7 +26,7 @@ function load(file, mocks) {
 }
 
 function setup({ userId = "owner", store = kariv, existing, failure } = {}) {
-  const calls = { search: [], create: [], from: [], upload: [], refresh: [] };
+  const calls = { downloads: [], search: [], create: [], from: [], upload: [], refresh: [] };
   const files = new Map();
   let current = existing;
   const ok = data => ({ data, error: null });
@@ -46,7 +46,10 @@ function setup({ userId = "owner", store = kariv, existing, failure } = {}) {
       calls.from.push(name);
       return {
         list: async () => failure === "list" ? bad : ok(Array.from(files.keys(), name => ({ name }))),
-        download: async path => failure === "download" ? bad : ok(new Blob([files.get(path)])),
+        download: async (path, options, parameters) => {
+          calls.downloads.push({ path, options, parameters });
+          return failure === "download" ? bad : ok(new Blob([files.get(path)]));
+        },
         async upload(path, data, options) {
           calls.upload.push({ path, data, options });
           if (failure === "upload") return bad;
@@ -151,4 +154,14 @@ test("public buckets, partial reads and storage failures never leak diagnostics 
     if (failure !== "upload") assert.equal(calls.upload.length, 0);
     if (failure === "public") assert.equal(calls.from.length, 0);
   }
+});
+
+test("each in-place edit checks fresh storage instead of reading a cached stock setting", async () => {
+  const { saveMetaMarket, readMarket, calls } = setup();
+  const first = await saveMetaMarket("DE", germany);
+  const second = await saveMetaMarket("DE", { ...first.saved, source: "2640883449668583" });
+  assert.equal((await readMarket("DE")).source, second.saved.source);
+  assert.ok(calls.downloads.length >= 4);
+  assert.ok(calls.downloads.every(d => d.options.cacheNonce && d.parameters.cache === "no-store"));
+  assert.equal(new Set(calls.downloads.map(d => d.options.cacheNonce)).size, calls.downloads.length);
 });

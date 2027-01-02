@@ -54,11 +54,13 @@ export default async function FacebookCatalogPage() {
         <p role="alert">Enable Germany in <Link className="underline" href="/dashboard/market/delivery-markets">Delivery Markets</Link> to publish these feeds.</p>
       ) : <>
         <section className="overflow-hidden rounded-xl border bg-card">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b px-4 py-4 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-5">
             <div>
               <h2 className="font-semibold">Primary feed · Czech</h2>
               {summary ? <p className="mt-1 text-sm text-foreground/75">
-                <strong className="text-foreground tabular-nums">{summary.counts.cs} of {summary.total}</strong> active listings are in the Czech feed.
+                <strong className="text-foreground tabular-nums">{summary.counts.cs} of {summary.total}</strong> active listings are in the Czech feed.{" "}
+                <a className="whitespace-nowrap text-primary underline underline-offset-2" target="_blank" rel="noopener noreferrer"
+                  href="https://business.facebook.com/commerce/878646781880321/data_sources/2599781193846449/?business_id=2128267981111900">Primary import report</a>
               </p> : <p role="alert" className="mt-1 text-sm text-destructive">Could not verify the catalog. Refresh to try again.</p>}
             </div>
             <span className="rounded-lg bg-muted px-3 py-2 text-sm font-medium">EUR · Delivery to Germany only</span>

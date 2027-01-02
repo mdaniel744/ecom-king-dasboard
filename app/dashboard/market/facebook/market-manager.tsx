@@ -34,7 +34,7 @@ function Feed({ label, url }: { label: string; url: string }) {
     <span className="text-sm font-medium">{label}</span>
     <input readOnly aria-label={label + " feed URL"} value={url} ref={field} onFocus={event => event.target.select()}
       className={control + " col-start-1 row-start-2 w-full min-w-0 font-mono text-xs @min-[42rem]:col-start-2 @min-[42rem]:row-start-1"} />
-    <button type="button" className={button + " row-start-2 @min-[42rem]:row-start-1"} onClick={copy} aria-label={"Copy " + label + " URL"}>
+    <button type="button" className={button + " col-start-2 row-start-2 @min-[42rem]:col-start-3 @min-[42rem]:row-start-1"} onClick={copy} aria-label={"Copy " + label + " URL"}>
       <Copy size={14} aria-hidden/><span aria-live="polite">{result || "Copy URL"}</span>
     </button>
     <a href={url} className="inline-flex min-h-10 items-center justify-end gap-1.5 text-sm text-primary hover:underline"
@@ -139,8 +139,10 @@ function MarketEditor({ code, storeId, initial, canEdit, onSave }: Omit<Props,"c
       </button>}
       <a className="inline-flex min-h-10 items-center gap-1.5 text-sm text-primary hover:underline" target="_blank" rel="noopener noreferrer"
         href={metaSources + (initial.source ? initial.source + "/" : "") + metaBusiness}>
-        {initial.source ? "View import details" : "Meta data sources"} <ExternalLink size={14} aria-hidden/>
+        {initial.source ? "Country import report" : "Meta data sources"} <ExternalLink size={14} aria-hidden/>
       </a>
+      {initial.locale === "de" && <a className="inline-flex min-h-10 items-center gap-1.5 text-sm text-primary hover:underline" target="_blank" rel="noopener noreferrer"
+        href={metaSources + "1938986267091130/" + metaBusiness}>German language report <ExternalLink size={14} aria-hidden/></a>}
     </div>
     {message && <p className="text-sm font-medium" role="status">{message}</p>}
   </div>;
@@ -152,7 +154,7 @@ export function MarketManager({storeId, initial, canEdit, counts}: Props) {
   return <section className="@container overflow-hidden rounded-xl border bg-card shadow-sm">
     <div className="space-y-1 px-4 py-4 sm:px-5">
       <h2 className="font-semibold">Market management</h2>
-      <p className="text-sm text-muted-foreground">Manage country prices, stock and links. Each language file is shared across markets.</p>
+      <p className="text-sm text-muted-foreground">Country files use checkout prices, availability and local links. Language files are shared across markets.</p>
       {!canEdit && <p className="text-xs text-muted-foreground">Only the store owner can edit these settings.</p>}
     </div>
     <div className="hidden grid-cols-[1.25fr_1fr_0.8fr_1fr_1fr_1.25rem] items-center gap-3 border-t bg-muted/50 px-5 py-2.5 text-xs font-medium text-muted-foreground @min-[44rem]:grid">
@@ -171,7 +173,7 @@ export function MarketManager({storeId, initial, canEdit, counts}: Props) {
           </span>
           <span className="hidden @min-[44rem]:block">EUR</span>
           <span className="hidden tabular-nums @min-[44rem]:block">{count === undefined ? "Unavailable" : count + " / " + counts.cs}</span>
-          <span className={config.enabled ? "inline-flex w-fit items-center gap-1 rounded-full bg-emerald-600/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300" : "w-fit rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground"}>
+          <span className={config.enabled ? "inline-flex w-fit items-center gap-1 rounded-full bg-emerald-600/10 px-2 py-1 text-xs font-medium text-emerald-800" : "w-fit rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground"}>
             {config.enabled ? <><BadgeCheck size={14} aria-hidden/>Live stock</> : code === "DE" ? "Paused" : "Draft"}
           </span>
           <ChevronDown size={17} aria-hidden className={expanded ? "rotate-180" : ""}/>

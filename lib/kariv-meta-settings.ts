@@ -23,7 +23,9 @@ async function readFiles(codes: Market[]) {
   await Promise.all(codes.map(async code => {
     const file = code + ".json";
     if (!data.some(item => item.name === file)) return;
-    const body = await objects.download(file);
+    // The storage CDN may serve a previous version after an upsert, even
+    // when its max-age is zero. Every stock check and save needs a fresh read.
+    const body = await objects.download(file, { cacheNonce: crypto.randomUUID() }, { cache: "no-store" });
     if (body.error || !body.data || body.data.size > 2048) throw new Error("Missing market settings.");
     const value: unknown = JSON.parse(await body.data.text());
     if (!validMarket(code, value)) throw new Error("Invalid market settings.");
