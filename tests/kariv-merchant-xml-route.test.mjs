@@ -76,6 +76,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
   }
   const reads = [];
   const imports = {
+    "@/lib/tenant-ids": { KARIV_GLAMOUR_STORE_ID },
     "@/lib/apex-options": apexOptions,
     "server-only": {}, "google-auth-library": {}, "@/lib/merchant-rules": {},
     "@/lib/merchant-api-client": {}, "@/lib/kariv-product-url": links, "@/lib/kariv-marketplace-dealers": dealers, "@/lib/kariv-merchant-offers": offers, "@/lib/kariv-public-inventory": inventory, "@/lib/kariv-gmc-policy": policy,
@@ -115,6 +116,12 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
   function request(query = "", storeId = id) {
     return GET(new Request(`https://dashboard.example/api/feeds/${storeId}/google.xml${query}`), { params: Promise.resolve({ storeId }) });
   }
+  let metaHandler;
+  function meta(query = "", storeId = id) {
+    metaHandler ??= loadModule("../app/api/feeds/[storeId]/meta.xml/route.ts", imports).GET;
+    const url = "https://dashboard.example/api/feeds/" + storeId + "/meta.xml" + query;
+    return metaHandler(new Request(url), { params: Promise.resolve({ storeId }) });
+  }
   async function prices(query = "") {
     const marketPricing = loadModule("../lib/market-pricing.ts", {
       ...imports, "@/lib/tenant-ids": { KARIV_GLAMOUR_STORE_ID }, "@/lib/cnb-rates": {},
@@ -134,8 +141,88 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
     req.nextUrl = new URL(req.url);
     return GET(req, { params: Promise.resolve({ storeId: id }) });
   }
-  return { db, request, reads, prices, client: imports["@/lib/supabase-admin"].supabaseAdmin };
+  return { db, request, meta, reads, prices, client: imports["@/lib/supabase-admin"].supabaseAdmin };
 }
+
+test("Meta uses plain product fields while Google retains structured text and dealer IDs", async t => {
+  const mode = process.env.KARIV_GMC_ACCOUNT_MODE;
+  t.after(() => { process.env.KARIV_GMC_ACCOUNT_MODE = mode; });
+  process.env.KARIV_GMC_ACCOUNT_MODE = "standard";
+  const readyDealers = ["dealer"];
+  const { db, request, meta } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], "24kariv.com", { readyDealers });
+  await db.from("translations").update({ translator: "ai" }).eq("entity_id", "watch").eq("locale", "de");
+  await db.from("translations").update({ value: "Deutsche Uhr & Armband" }).eq("entity_id", "watch")
+    .eq("locale", "de").eq("field_name", "name");
+  await db.from("products").update({ sale_price: 75 }).eq("id", "watch");
+  for (const query of ["", "?market=DE&locale=de"]) {
+    const response = await meta(query);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("Content-Type"), /application\/xml/);
+    const xml = await response.text();
+    const parsed = {};
+    const parser = new SaxesParser({ xmlns: true });
+    let field;
+    parser.on("opentag", tag => { field = tag.uri === "http://base.google.com/ns/1.0" ? tag.local : null; });
+    parser.on("closetag", () => { field = null; });
+    const append = value => { if (field) parsed[field] = (parsed[field] ?? "") + value; };
+    parser.on("text", append);
+    parser.on("cdata", append);
+    parser.write(xml).close();
+    assert.equal(xml.match(/<item>/g)?.length, 1);
+    assert.doesNotMatch(xml, /structured_|trained_algorithmic_media|external_seller_id|dealer_user_id|dealer-approval|English watch/);
+    const fields = {
+      id: "watch", title: "Deutsche Uhr & Armband", description: "Deutsche Beschreibung der Uhr mit blauem Zifferblatt und originalem Armband.",
+      link: "https://24kariv.com/product/deutsche-uhr", image_link: "https://watches.example/watch.jpg",
+      availability: "in stock", condition: "used", price: "90.00 EUR", sale_price: "75.00 EUR", brand: "Brand",
+    };
+    for (const [key, value] of Object.entries(fields)) assert.equal(parsed[key], value, key);
+  }
+  for (const [query, title, dial, shipping] of [
+    ["?locale=cs", "Hodinky Brand DA-100", "Ciferník", "Doručení pouze do Německa."],
+    ["?market=DE&locale=cs", "Hodinky Brand DA-100", "Ciferník", "Doručení pouze do Německa."],
+    ["?market=DE&locale=en", "Brand DA-100 watch", "Dial", "Delivery to Germany only."],
+    ["?market=DE&locale=fr", "Montre Brand DA-100", "Cadran", "Livraison en Allemagne uniquement."],
+    ["?market=DE&locale=es", "Reloj Brand DA-100", "Esfera", "Envíos solo a Alemania."],
+  ]) {
+    const locale = new URLSearchParams(query).get("locale");
+    const response = await meta(query);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Content-Language"), locale);
+    const xml = await response.text();
+    assert.ok(xml.includes(title) && xml.includes(dial), locale);
+    assert.ok(xml.includes(shipping), locale);
+    assert.ok(xml.includes(`https://24kariv.com/${locale}/product/deutsche-uhr`));
+    assert.ok(xml.includes("75.00 EUR") && xml.includes("<g:id>watch</g:id>"));
+    assert.doesNotMatch(xml, /Deutsche Beschreibung|English description|ceske-hodinky|CZK|g:structured_/);
+  }
+  const google = await (await request()).text();
+  assert.match(google, /<g:structured_title>/);
+  assert.match(google, /<g:structured_description>/);
+  assert.match(google, /<g:external_seller_id>kariv-/);
+  readyDealers.length = 0;
+  assert.doesNotMatch(await (await meta()).text(), /<item>/);
+  readyDealers.push("dealer");
+  await db.from("products").update({ stock_quantity: 0 }).eq("id", "watch");
+  assert.doesNotMatch(await (await meta()).text(), /<item>/);
+});
+
+test("Meta rejects other stores, unsupported markets and ambiguous parameters, and fails closed on outages", async () => {
+  const { meta, reads } = await fixture();
+  assert.equal((await meta("", otherId)).status, 404);
+  assert.equal(reads.length, 0);
+  for (const query of ["?market=CZ", "?locale=it", "?locale=constructor", "?locale=de&locale=de", "?market=DE&market=DE"]) {
+    assert.equal((await meta(query)).status, 400, query);
+  }
+  assert.ok(!reads.includes("products"));
+  const unsupported = await fixture(KARIV_GLAMOUR_STORE_ID, ["CZ"]);
+  assert.equal((await unsupported.meta("?locale=cs")).status, 400);
+  for (const fail of ["products", "kariv_invoice_checkout_ready_dealers"]) {
+    const broken = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], "24kariv.com", { fail });
+    const response = await broken.meta();
+    assert.equal(response.status, 503);
+    assert.doesNotMatch(await response.text(), /<rss|Read failed|Unavailable/);
+  }
+});
 
 test("bare and explicit German feeds emit one stable German offer with its storefront slug even without a saved domain", async () => {
   const { db, request } = await fixture(KARIV_GLAMOUR_STORE_ID, ["CZ", "DE"], null);

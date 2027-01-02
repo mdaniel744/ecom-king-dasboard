@@ -5,7 +5,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 import { KARIV_GLAMOUR_STORE_ID } from "../lib/tenant-ids.js";
 
-test("only anonymous reads of Kariv's feed bypass the Clerk middleware", async () => {
+test("only anonymous reads of Kariv's exact Google and Meta feed paths bypass Clerk", async () => {
   const source = readFileSync(new URL("../proxy.ts", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const dependencies = {
@@ -18,11 +18,13 @@ test("only anonymous reads of Kariv's feed bypass the Clerk middleware", async (
   };
   const mod = { exports: {} };
   compileFunction(compiled, ["require", "module", "exports"])(name => dependencies[name], mod, mod.exports);
-  const route = "/api/feeds/" + KARIV_GLAMOUR_STORE_ID + "/google.xml";
   const call = (method, pathname) => mod.exports.default({ method, nextUrl: { pathname } }, {});
-  for (const method of ["GET", "HEAD"]) assert.equal(call(method, route), "feed");
-  for (const path of ["/dashboard", "/api/feeds/another-store/google.xml", route + "/admin"]) {
-    assert.equal(call("GET", path), "through Clerk");
+  for (const file of ["google.xml", "meta.xml"]) {
+    const route = "/api/feeds/" + KARIV_GLAMOUR_STORE_ID + "/" + file;
+    for (const method of ["GET", "HEAD"]) assert.equal(call(method, route), "feed");
+    for (const path of ["/dashboard", "/api/feeds/another-store/" + file, route + "/admin"]) {
+      assert.equal(call("GET", path), "through Clerk");
+    }
+    assert.equal(call("POST", route), "through Clerk");
   }
-  assert.equal(call("POST", route), "through Clerk");
 });

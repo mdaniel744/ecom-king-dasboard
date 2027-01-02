@@ -68,10 +68,12 @@ const flags = {
   ),
 };
 
-function FeedRow({ storeId, locale, count }: { storeId: string; locale: Language; count?: number }) {
+type Destination = "google" | "meta";
+
+function FeedRow({ storeId, locale, count, destination }: { storeId: string; locale: Language; count?: number; destination: Destination }) {
   const name = languages[locale];
   // Scheduled fetches must always point to production, even when copied in a preview.
-  const url = `https://mycontainergmbh.com/api/feeds/${storeId}/google.xml?market=DE&locale=${locale}`;
+  const url = `https://mycontainergmbh.com/api/feeds/${storeId}/${destination}.xml?market=DE&locale=${locale}`;
   const input = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
 
@@ -138,10 +140,13 @@ function FeedRow({ storeId, locale, count }: { storeId: string; locale: Language
   );
 }
 
-export function KarivXmlFeeds({ storeId, counts }: { storeId: string; counts: Partial<Record<Language, number>> }) {
+export function KarivXmlFeeds({ storeId, counts, destination = "google" }: {
+  storeId: string; counts: Partial<Record<Language, number>>; destination?: Destination;
+}) {
+  const locales = destination === "meta" ? ["cs" as const, ...KARIV_XML_LOCALES.filter(code => code !== "cs")] : KARIV_XML_LOCALES;
   return (
     <ul className="@container divide-y" aria-label="XML product feeds by language">
-      {KARIV_XML_LOCALES.map(locale => <FeedRow key={locale} storeId={storeId} locale={locale} count={counts[locale]} />)}
+      {locales.map(locale => <FeedRow key={locale} storeId={storeId} locale={locale} count={counts[locale]} destination={destination} />)}
     </ul>
   );
 }

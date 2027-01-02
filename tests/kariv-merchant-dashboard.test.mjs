@@ -34,7 +34,8 @@ const xmlDirectory = "../app/dashboard/market/xml-feed-urls";
 function xmlPage(store, mode = "standard", opts = {}) {
   const inventory = { products: [{}, {}, {}], offers: new Map([["a", {}], ["b", {}]]), skipped: { unavailable: 1 }, corrections: [] };
   const { KarivXmlFeeds } = load(`${xmlDirectory}/kariv-xml-feeds.tsx`, { "lucide-react": { Check: "svg", Copy: "svg", ExternalLink: "svg" } });
-  const { default: Page } = load(`${xmlDirectory}/page.tsx`, {
+  const path = opts.meta ? "../app/dashboard/market/facebook/page.tsx" : `${xmlDirectory}/page.tsx`;
+  const { default: Page } = load(path, {
     "@/lib/get-current-store": { getCurrentStore: async () => store },
     "@/lib/kariv-feed-account": { karivFeedAccount: () => ({ mode }) },
     "@/lib/kariv-feed-inventory": { loadKarivXmlInventory: async (_, id) => {
@@ -50,6 +51,8 @@ function xmlPage(store, mode = "standard", opts = {}) {
     } },
     "@/app/dashboard/settings/settings-form": { SettingsForm: ({ section }) => createElement("form", null, section) },
     "./kariv-xml-feeds": { KarivXmlFeeds },
+    "../xml-feed-urls/kariv-xml-feeds": { KarivXmlFeeds },
+    "next/navigation": { notFound: () => { throw new Error("NEXT_NOT_FOUND"); } },
     "next/link": { default: "a" },
   });
   return Page({ searchParams: Promise.resolve(opts.review ? { review: "1" } : {}) }).then(renderToStaticMarkup);
@@ -111,6 +114,36 @@ test("Kariv respects the Germany delivery requirement and leaves other stores on
   assert.deepEqual(reads, []);
   assert.match(other, /<form>xml-feed-urls<\/form>/);
   assert.doesNotMatch(other, /24kariv|mycontainergmbh|Product exports are paused/);
+});
+
+test("the Kariv-only Facebook & Instagram page lists five Meta feeds from one catalog read", async () => {
+  const { navItems } = load("../lib/nav-items.ts");
+  const item = navItems.find(group => group.label === "Market").children
+    .find(link => link.href === "/dashboard/market/facebook");
+  assert.equal(item.label, "Facebook & Instagram");
+  assert.equal(item.karivOnly, true);
+  const reads = [], languages = [];
+  const html = await xmlPage(kariv, "standard", { meta: true, reads, languages });
+  const codes = ["cs", "de", "en", "fr", "es"];
+  assert.deepEqual(reads, [kariv.id]);
+  assert.deepEqual(languages.sort(), [...codes].sort());
+  const urls = codes.map(code => `https://mycontainergmbh.com/api/feeds/${kariv.id}/meta.xml?market=DE&amp;locale=${code}`);
+  assert.deepEqual(Array.from(html.matchAll(/<input\b[^>]*value="([^"]+)"/g), m => m[1]), urls);
+  for (const url of urls) assert.ok(html.includes(`href="${url}"`));
+  assert.equal(html.match(/>Copy URL<\/button>/g)?.length, 5);
+  assert.match(html, /Czech.*0 watches.*German.*2 watches.*English.*1 watch</s);
+  assert.doesNotMatch(html, /google\.xml|market=CZ/);
+});
+
+test("the Meta page guards other tenants and disabled delivery and keeps inventory errors private", async () => {
+  const opts = { meta: true, reads: [] };
+  await assert.rejects(xmlPage(otherStore, "standard", opts), /NEXT_NOT_FOUND/);
+  const disabled = await xmlPage({ ...kariv, google_feed_labels: ["CZ"] }, "standard", opts);
+  assert.doesNotMatch(disabled, /meta\.xml/);
+  assert.deepEqual(opts.reads, []);
+  const failed = await xmlPage(kariv, "standard", { meta: true, fail: true });
+  assert.doesNotMatch(failed, /private server diagnostic|0 watches/);
+  assert.match(failed, /Count unavailable|role="alert"/);
 });
 
 test("Kariv's feed card points to the dedicated language list", () => {

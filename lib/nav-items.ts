@@ -16,6 +16,7 @@ import {
   ShoppingCart,
   Truck,
   FileCode2,
+  Megaphone,
   Building2,
   ReceiptText,
   CreditCard,
@@ -67,6 +68,12 @@ export const navItems: NavItem[] = [
         label: "Google Merchant Center",
         href: "/dashboard/market/google-merchant-center",
         icon: ShoppingCart,
+      },
+      {
+        label: "Facebook & Instagram",
+        href: "/dashboard/market/facebook",
+        icon: Megaphone,
+        karivOnly: true,
       },
       {
         label: "Delivery Markets",
