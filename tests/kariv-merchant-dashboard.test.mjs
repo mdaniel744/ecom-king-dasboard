@@ -36,6 +36,9 @@ function xmlPage(store, mode = "standard", opts = {}) {
   const { KarivXmlFeeds } = load(`${xmlDirectory}/kariv-xml-feeds.tsx`, { "lucide-react": { Check: "svg", Copy: "svg", ExternalLink: "svg" } });
   const path = opts.meta ? "../app/dashboard/market/facebook/page.tsx" : `${xmlDirectory}/page.tsx`;
   const { default: Page } = load(path, {
+    "@clerk/nextjs/server": { auth: async () => ({ userId: "viewer" }) },
+    "@/lib/kariv-meta-settings": { readMarkets: async () => ({}) },
+    "./market-manager": { MarketManager: () => createElement("div", null, "Market management") },
     "@/lib/get-current-store": { getCurrentStore: async () => store },
     "@/lib/kariv-feed-account": { karivFeedAccount: () => ({ mode }) },
     "@/lib/kariv-feed-inventory": { loadKarivXmlInventory: async (_, id) => {
@@ -47,7 +50,7 @@ function xmlPage(store, mode = "standard", opts = {}) {
     "@/lib/kariv-xml-copy": { selectKarivXmlOffers: (snapshot, locale) => {
       assert.equal(snapshot, inventory);
       opts.languages?.push(locale);
-      return { size: ({ de: 2, en: 1, cs: 0, fr: 2, es: 2 })[locale] };
+      return new Map([...inventory.offers].slice(0, ({ de: 2, en: 1, cs: 0, fr: 2, es: 2 })[locale]));
     } },
     "@/app/dashboard/settings/settings-form": { SettingsForm: ({ section }) => createElement("form", null, section) },
     "./kariv-xml-feeds": { KarivXmlFeeds },
@@ -124,6 +127,7 @@ test("the Kariv-only Facebook & Instagram page lists five Meta feeds from one ca
   assert.equal(item.karivOnly, true);
   const reads = [], languages = [];
   const html = await xmlPage(kariv, "standard", { meta: true, reads, languages });
+  assert.match(html, /Market management/);
   const codes = ["cs", "de", "en", "fr", "es"];
   assert.deepEqual(reads, [kariv.id]);
   assert.deepEqual(languages.sort(), [...codes].sort());

@@ -35,9 +35,11 @@ const withClerk = clerkMiddleware(async (auth, request) => {
 const karivFeedPath = `/api/feeds/${KARIV_GLAMOUR_STORE_ID}/google.xml`;
 const karivMetaFeedPath = `/api/feeds/${KARIV_GLAMOUR_STORE_ID}/meta.xml`;
 
+const karivMetaMarketPath = `/api/feeds/${KARIV_GLAMOUR_STORE_ID}/meta.csv`;
+
 export default function proxy(request: NextRequest, event: NextFetchEvent) {
   // Scheduled catalog fetches have no storefront or dashboard login session.
-  if ((request.nextUrl.pathname === karivFeedPath || request.nextUrl.pathname === karivMetaFeedPath) &&
+  if ((request.nextUrl.pathname === karivFeedPath || request.nextUrl.pathname === karivMetaFeedPath || request.nextUrl.pathname === karivMetaMarketPath) &&
       (request.method === "GET" || request.method === "HEAD")) {
     return NextResponse.next();
   }
