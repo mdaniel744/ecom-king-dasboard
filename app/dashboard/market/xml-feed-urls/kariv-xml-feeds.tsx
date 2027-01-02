@@ -68,7 +68,7 @@ const flags = {
   ),
 };
 
-function FeedRow({ storeId, locale }: { storeId: string; locale: Language }) {
+function FeedRow({ storeId, locale, count }: { storeId: string; locale: Language; count?: number }) {
   const name = languages[locale];
   // Scheduled fetches must always point to production, even when copied in a preview.
   const url = `https://mycontainergmbh.com/api/feeds/${storeId}/google.xml?market=DE&locale=${locale}`;
@@ -94,10 +94,15 @@ function FeedRow({ storeId, locale }: { storeId: string; locale: Language }) {
 
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-3 py-3 sm:px-5 @min-[43rem]:grid-cols-[10rem_minmax(0,1fr)_auto_auto] @min-[43rem]:py-4">
-      <div className="flex items-center gap-2 text-sm">
-        <FlagIcon locale={locale} />
-        <span className="font-semibold">{name}</span>
-        <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground/80">{locale}</code>
+      <div className="min-w-0 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <FlagIcon locale={locale} />
+          <span className="font-semibold">{name}</span>
+          <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground/80">{locale}</code>
+        </div>
+        <p className="mt-0.5 pl-8 text-xs tabular-nums text-foreground/75">
+          {count === undefined ? "Count unavailable" : `${count} ${count === 1 ? "watch" : "watches"}`}
+        </p>
       </div>
       <input
         ref={input}
@@ -133,10 +138,10 @@ function FeedRow({ storeId, locale }: { storeId: string; locale: Language }) {
   );
 }
 
-export function KarivXmlFeeds({ storeId }: { storeId: string }) {
+export function KarivXmlFeeds({ storeId, counts }: { storeId: string; counts: Partial<Record<Language, number>> }) {
   return (
     <ul className="@container divide-y" aria-label="XML product feeds by language">
-      {KARIV_XML_LOCALES.map(locale => <FeedRow key={locale} storeId={storeId} locale={locale} />)}
+      {KARIV_XML_LOCALES.map(locale => <FeedRow key={locale} storeId={storeId} locale={locale} count={counts[locale]} />)}
     </ul>
   );
 }

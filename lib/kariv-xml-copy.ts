@@ -1,8 +1,23 @@
 import type { Product } from "./types.ts";
+import type { loadKarivXmlInventory } from "./kariv-feed-inventory.ts";
 import type { MerchantApparelValues } from "./merchant-apparel.ts";
 import type { TranslatedFields } from "./merchant-translations.ts";
 
 type WatchOffer = { product: Product; text: TranslatedFields; apparel: MerchantApparelValues };
+
+type XmlInventory = Pick<Awaited<ReturnType<typeof loadKarivXmlInventory>>, "offers" | "brands">;
+
+// The dashboard and RSS endpoint use precisely the same language eligibility.
+export function selectKarivXmlOffers(inventory: XmlInventory, locale: string) {
+  if (locale === "de") return inventory.offers;
+  const localized: XmlInventory["offers"] = new Map();
+  for (const [id, offer] of inventory.offers) {
+    const copy = localizeKarivXmlOffer(offer, locale,
+      inventory.brands.get(offer.product.brand_id || "") || offer.product.brand);
+    if (copy) localized.set(id, copy);
+  }
+  return localized;
+}
 
 // Same watch families and display vocabulary as 24kariv.com's productEdition
 // and attributeLabels. Never copy free-form German descriptions into a new

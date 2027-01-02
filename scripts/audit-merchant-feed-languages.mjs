@@ -93,8 +93,13 @@ function inspectXml(xml, locale = "de") {
         errors.push(label + " lacks required watch attributes");
       }
       if (item.gtin !== undefined && !isValidMerchantGtin(item.gtin)) errors.push(label + " has an invalid GTIN");
-      if (process.env.KARIV_GMC_ACCOUNT_MODE === "multi-seller" && !item.external_seller_id) errors.push(label + " lacks a seller ID");
-      if (item.external_seller_id !== undefined && !/^[A-Za-z0-9.~_-]{1,50}$/.test(item.external_seller_id)) errors.push(label + " has an invalid seller ID");
+      if (process.env.KARIV_GMC_ACCOUNT_MODE === "single-seller") {
+        if (item.external_seller_id !== undefined) errors.push(label + " has an unexpected seller ID in a single-seller file");
+      } else if (!item.external_seller_id) {
+        errors.push(label + " lacks a seller ID");
+      } else if (!/^kariv-[A-Za-z0-9_-]{43}$/.test(item.external_seller_id)) {
+        errors.push(label + " has an invalid seller ID");
+      }
       if (id) offers.set(id, item);
       item = null;
     }
@@ -171,12 +176,12 @@ async function auditPublic() {
 async function inventoryTools() {
   const [{ createClient }, { createJiti }] = await Promise.all([import("@supabase/supabase-js"), import("jiti")]);
   const loader = createJiti(import.meta.url);
-  const { loadKarivFeedInventory, KARIV_INVOICE_DEALERS_RPC } = await loader.import("../lib/kariv-feed-inventory.ts");
+  const { loadKarivXmlInventory, KARIV_INVOICE_DEALERS_RPC } = await loader.import("../lib/kariv-feed-inventory.ts");
   const { karivProductUrl } = await loader.import("../lib/kariv-product-url.ts");
   const client = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  return { client, loadKarivFeedInventory, karivProductUrl, KARIV_INVOICE_DEALERS_RPC };
+  return { client, loadKarivXmlInventory, karivProductUrl, KARIV_INVOICE_DEALERS_RPC };
 }
 
 // Read-only comparison of published IDs against current eligibility. Never part of the dashboard build.
@@ -188,12 +193,12 @@ async function checkProductionRollout() {
     throw new Error("Invoice checkout rollout check requires the production Kariv project with LOCAL_DEMO_MODE disabled.");
   }
 
-  const { client, loadKarivFeedInventory, KARIV_INVOICE_DEALERS_RPC } = await inventoryTools();
+  const { client, loadKarivXmlInventory, KARIV_INVOICE_DEALERS_RPC } = await inventoryTools();
   const probe = await client.rpc(KARIV_INVOICE_DEALERS_RPC, { p_store_id: storeId }).select("dealer_user_id,policy_revision").limit(1);
   if (probe.error || !Array.isArray(probe.data)) {
     throw new Error("Cannot verify invoice checkout. Check the connection and install the Kariv invoice checkout migration if it is missing.");
   }
-  const { products, offers } = await loadKarivFeedInventory(client, storeId);
+  const { products, offers } = await loadKarivXmlInventory(client, storeId);
   console.log(JSON.stringify({ event: "kariv_gmc_rollout_check", active: products.length, projectedOffers: offers.size }));
   const feed = new URL("/api/feeds/" + storeId + "/google.xml?market=DE&locale=de", base);
   const response = await fetch(feed, { redirect: "error", signal: AbortSignal.timeout(75000) });
@@ -207,9 +212,8 @@ async function checkProductionRollout() {
 }
 
 async function auditInventory(offers) {
-  nextEnv.loadEnvConfig(process.cwd(), false);
-  const { client, loadKarivFeedInventory, karivProductUrl } = await inventoryTools();
-  const { products, offers: expected, skipped } = await loadKarivFeedInventory(client, storeId);
+  const { client, loadKarivXmlInventory, karivProductUrl } = await inventoryTools();
+  const { products, offers: expected, skipped } = await loadKarivXmlInventory(client, storeId);
   const normalize = (value) => value.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "").replace(/\s+/g, " ").trim();
   const mismatches = [];
   for (const [id, item] of offers ?? []) {
@@ -236,6 +240,7 @@ try {
   if (process.argv.some(arg => ["--invoice-rollout", "--escrow-rollout", "--prebuild"].includes(arg))) {
     await checkProductionRollout();
   } else {
+    if (process.argv.includes("--inventory")) nextEnv.loadEnvConfig(process.cwd(), false);
     const { verified, canonicalOffers } = await auditPublic();
     const inventoryValid = !process.argv.includes("--inventory") || await auditInventory(canonicalOffers);
     if (process.argv.includes("--verify") && (!verified || !inventoryValid)) process.exitCode = 1;

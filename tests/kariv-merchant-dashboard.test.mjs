@@ -31,19 +31,31 @@ function load(path, mocks = {}) {
 }
 
 const xmlDirectory = "../app/dashboard/market/xml-feed-urls";
-function xmlPage(store, mode = "standard") {
+function xmlPage(store, mode = "standard", opts = {}) {
+  const inventory = { products: [{}, {}, {}], offers: new Map([["a", {}], ["b", {}]]), skipped: { unavailable: 1 }, corrections: [] };
   const { KarivXmlFeeds } = load(`${xmlDirectory}/kariv-xml-feeds.tsx`, { "lucide-react": { Check: "svg", Copy: "svg", ExternalLink: "svg" } });
   const { default: Page } = load(`${xmlDirectory}/page.tsx`, {
     "@/lib/get-current-store": { getCurrentStore: async () => store },
     "@/lib/kariv-feed-account": { karivFeedAccount: () => ({ mode }) },
+    "@/lib/kariv-feed-inventory": { loadKarivXmlInventory: async (_, id) => {
+      opts.reads?.push(id);
+      if (opts.fail) throw new Error("private server diagnostic");
+      return inventory;
+    } },
+    "@/lib/kariv-gmc-guard": { karivGmcQuotaThreshold: () => opts.limit ?? 10000 },
+    "@/lib/kariv-xml-copy": { selectKarivXmlOffers: (snapshot, locale) => {
+      assert.equal(snapshot, inventory);
+      opts.languages?.push(locale);
+      return { size: ({ de: 2, en: 1, cs: 0, fr: 2, es: 2 })[locale] };
+    } },
     "@/app/dashboard/settings/settings-form": { SettingsForm: ({ section }) => createElement("form", null, section) },
     "./kariv-xml-feeds": { KarivXmlFeeds },
     "next/link": { default: "a" },
   });
-  return Page({ searchParams: Promise.resolve({}) }).then(renderToStaticMarkup);
+  return Page({ searchParams: Promise.resolve(opts.review ? { review: "1" } : {}) }).then(renderToStaticMarkup);
 }
 
-test("Kariv offers five production XML URLs before hydration without enabling exports or extra countries", async () => {
+test("Kariv offers five production XML URLs before hydration without enabling direct API sync or extra countries", async () => {
   const html = await xmlPage({ ...kariv, google_feed_labels: ["DE", "CZ"], google_content_language: "en", enabled_locales: ["de", "cs"] });
   assert.equal(html.match(/<input\b/g)?.length, 5);
   assert.equal(html.match(/>Copy URL<\/button>/g)?.length, 5);
@@ -54,18 +66,49 @@ test("Kariv offers five production XML URLs before hydration without enabling ex
     assert.ok(html.includes(`data-flag="${code}"`));
   }
   assert.doesNotMatch(html, /market=CZ/);
-  assert.match(html, /Product exports are paused/);
+  assert.match(html, /Direct API sync is paused/);
+  assert.match(html, /Google-approved multi-seller account/);
+  assert.match(html, /Google can still fetch products from any XML URL connected to Merchant Center/);
+  assert.doesNotMatch(html, /Product exports are paused|Once exports are enabled/);
   assert.match(html, /German XML feed to avoid duplicates/);
   assert.match(html, /href="\/dashboard\/market\/google-merchant-center#api-data-source"/);
   assert.match(html, /Check German feed readiness/);
-  assert.doesNotMatch(await xmlPage(kariv, "multi-seller"), /Product exports are paused/);
+  assert.doesNotMatch(await xmlPage(kariv, "multi-seller"), /Direct API sync is paused/);
+  assert.doesNotMatch(await xmlPage(kariv, "single-seller"), /multi-seller account|Direct API sync is paused/);
+});
+
+test("localized XML counts and the expanded review use one store-scoped inventory read", async () => {
+  const reads = [], languages = [];
+  const html = await xmlPage(kariv, "standard", { reads, languages, review: true });
+  assert.deepEqual(reads, [kariv.id]);
+  assert.deepEqual(languages, ["de", "en", "cs", "fr", "es"]);
+  const rows = html.match(/<li\b.*?<\/li>/g);
+  assert.equal(rows.length, 5);
+  assert.match(rows[0], /German.*2 watches/);
+  assert.match(rows[1], /English.*1 watch</);
+  assert.match(rows[2], /Czech.*0 watches/);
+  assert.match(html, /3 active listings reviewed. 2 pass the shared checks/);
+  assert.doesNotMatch(html, /Count unavailable/);
+});
+
+test("XML inventory failures and quota failures never appear as empty feeds", async () => {
+  const error = await xmlPage(kariv, "standard", { fail: true, review: true });
+  assert.match(error, /Could not verify/);
+  assert.equal(error.match(/Count unavailable/g)?.length, 5);
+  assert.doesNotMatch(error, /private server diagnostic|German listing checks|0 watches/);
+  const over = await xmlPage(kariv, "standard", { limit: 1 });
+  assert.match(over, /exceed the configured product limit/);
+  assert.equal(over.match(/Count unavailable/g)?.length, 3);
+  assert.match(over, /1 watch</);
 });
 
 test("Kariv respects the Germany delivery requirement and leaves other stores on the existing form", async () => {
-  const disabled = await xmlPage({ ...kariv, google_feed_labels: ["CZ"] });
+  const reads = [];
+  const disabled = await xmlPage({ ...kariv, google_feed_labels: ["CZ"] }, "standard", { reads, review: true });
   assert.match(disabled, /Enable Germany/);
   assert.doesNotMatch(disabled, /google\.xml/);
-  const other = await xmlPage(otherStore);
+  const other = await xmlPage(otherStore, "standard", { reads });
+  assert.deepEqual(reads, []);
   assert.match(other, /<form>xml-feed-urls<\/form>/);
   assert.doesNotMatch(other, /24kariv|mycontainergmbh|Product exports are paused/);
 });
@@ -186,7 +229,7 @@ function sourceFixture({ store = savedStore, owners = [], source = primary } = {
   return { ...actions, writes, requests, lookups };
 }
 
-test("only the Kariv Merchant page adds independent API controls and a paused export notice", async () => {
+test("only the Kariv Merchant page explains the separate API and XML workflows", async () => {
   for (const store of [savedStore, otherStore]) {
     const page = load(`${sourceDir}/page.tsx`, {
       "@/lib/get-current-store": { getCurrentStore: async () => store },
@@ -197,7 +240,9 @@ test("only the Kariv Merchant page adds independent API controls and a paused ex
     });
     const html = renderToStaticMarkup(await page.default());
     assert.equal(html.includes("Kariv API setup"), store === savedStore);
-    assert.equal(html.includes("Product exports are paused"), store === savedStore);
+    assert.equal(html.includes("Direct API sync is paused"), store === savedStore);
+    assert.equal(html.includes("View XML feeds"), store === savedStore);
+    assert.doesNotMatch(html, /Product exports are paused/);
     assert.match(html, /Existing settings/);
   }
 });

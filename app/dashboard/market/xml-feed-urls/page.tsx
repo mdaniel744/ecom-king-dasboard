@@ -1,7 +1,9 @@
 import { getCurrentStore } from "@/lib/get-current-store";
 import { SettingsForm } from "@/app/dashboard/settings/settings-form";
-import { getMerchantFeedMarkets, isKarivMerchantStore } from "@/lib/merchant-locales";
-import { loadKarivFeedInventory } from "@/lib/kariv-feed-inventory";
+import { getMerchantFeedMarkets, isKarivMerchantStore, KARIV_XML_LOCALES } from "@/lib/merchant-locales";
+import { loadKarivXmlInventory } from "@/lib/kariv-feed-inventory";
+import { selectKarivXmlOffers } from "@/lib/kariv-xml-copy";
+import { karivGmcQuotaThreshold } from "@/lib/kariv-gmc-guard";
 import { karivFeedAccount } from "@/lib/kariv-feed-account";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import Link from "next/link";
@@ -11,18 +13,25 @@ const correctionLabels: Record<string, string> = {
   color: "Enter the watch or dial color", age_group: "Confirm the age group", gender: "Confirm the intended gender",
   checkout_unavailable: "Verify dealer approval and confirm that customers can place an order by invoice", invalid_gtin: "Verify the manufacturer's GTIN",
   seller_identity: "Verify the registered dealer name and correct the approved application",
-  account_unconfirmed: "Confirm the marketplace account type and seller mapping before enabling exports",
   copy_review: "Check the product reference, price, description and specifications with the dealer",
   verify_mpn: "Verify the manufacturer's part number", verify_identifiers: "Check manufacturer identifiers",
 };
 
-async function KarivFeedReview({ storeId }: { storeId: string }) {
-  let inventory;
+async function loadFeedSummary(storeId: string) {
   try {
-    inventory = await loadKarivFeedInventory(supabaseAdmin, storeId);
+    const inventory = await loadKarivXmlInventory(supabaseAdmin, storeId);
+    const limit = karivGmcQuotaThreshold();
+    const counts = Object.fromEntries(KARIV_XML_LOCALES.map(locale => {
+      const count = selectKarivXmlOffers(inventory, locale).size;
+      return [locale, count <= limit ? count : undefined];
+    }));
+    return { inventory, counts };
   } catch {
-    return <p role="alert">The catalog or dealer invoice checkout status could not be verified. Check the ECOM server logs and retry.</p>;
+    return null;
   }
+}
+
+function KarivFeedReview({ inventory }: { inventory: Awaited<ReturnType<typeof loadKarivXmlInventory>> }) {
   return <section className="mt-6 space-y-3">
     <h2 className="text-lg font-semibold">German listing checks</h2>
     <p>{inventory.products.length} active listings reviewed. {inventory.offers.size} pass the shared checks. {inventory.corrections.length} require attention.</p>
@@ -55,6 +64,7 @@ export default async function XmlFeedUrlsPage({ searchParams }: { searchParams: 
   const { mode } = karivFeedAccount();
   const germanyEnabled = getMerchantFeedMarkets(store).includes("DE");
   const review = (await searchParams).review === "1";
+  const summary = germanyEnabled ? await loadFeedSummary(store.id) : null;
 
   return (
     <div className="max-w-5xl space-y-5">
@@ -68,12 +78,13 @@ export default async function XmlFeedUrlsPage({ searchParams }: { searchParams: 
           Merchant API settings
         </Link>
       </header>
-      {mode === "standard" && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
-          <p className="font-semibold">Product exports are paused</p>
-          <p>ECOM is in standard account mode. Wait for Google to confirm the marketplace seller setup before scheduling these feeds.{" "}
+      {germanyEnabled && mode !== "single-seller" && (
+        <div className="rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm leading-6">
+          <p className="font-semibold">Marketplace XML feeds</p>
+          <p>Each offer includes a seller ID. Use a Google-approved multi-seller account for these feeds.{" "}
             <a href="https://support.google.com/merchants/answer/15108683" className="font-medium underline underline-offset-2">Google’s marketplace guidance</a>
           </p>
+          {mode === "standard" && <p>Direct API sync is paused. Google can still fetch products from any XML URL connected to Merchant Center.</p>}
         </div>
       )}
       {germanyEnabled ? (
@@ -82,10 +93,14 @@ export default async function XmlFeedUrlsPage({ searchParams }: { searchParams: 
             <h2 className="font-semibold">Product feeds by language</h2>
             <p className="text-sm text-foreground/75">Delivery market · Germany (DE) · EUR</p>
           </div>
-          <KarivXmlFeeds storeId={store.id} />
+          {!summary && <p role="alert" className="px-4 py-3 text-sm text-destructive">Could not verify the catalog or dealer checkout status. Refresh to retry.</p>}
+          {summary && Object.values(summary.counts).includes(undefined) && (
+            <p role="alert" className="px-4 py-3 text-sm text-destructive">Some feeds exceed the configured product limit. Review the limit before scheduling them.</p>
+          )}
+          <KarivXmlFeeds storeId={store.id} counts={summary?.counts ?? {}} />
           <div className="space-y-1 border-t bg-muted/30 px-3 py-4 text-sm leading-6 text-foreground/80 sm:px-5">
-            <p>Each URL uses the selected language for product details and landing pages. Delivery and pricing stay the same.</p>
-            <p>Once exports are enabled, open each XML file and check that it contains products before scheduling it with the matching language in Merchant Center.</p>
+            <p>Counts show eligible watches in each language. A watch may be missing if its product details cannot be translated.</p>
+            <p>Check the XML before scheduling a feed in Merchant Center. Choose the matching language and skip empty feeds.</p>
             <p className="font-medium text-foreground">For the same German offers, use either the API or the German XML feed to avoid duplicates.</p>
           </div>
         </section>
@@ -96,12 +111,12 @@ export default async function XmlFeedUrlsPage({ searchParams }: { searchParams: 
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <p className="text-foreground/75">Merchant Center account mode · {mode}</p>
-        <Link className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4"
+        {summary && <Link className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4"
           href={review ? "/dashboard/market/xml-feed-urls" : "?review=1"}>
           {review ? "Hide listing checks" : "Check German feed readiness"}
-        </Link>
+        </Link>}
       </div>
-      {review && <KarivFeedReview storeId={store.id} />}
+      {review && summary && <KarivFeedReview inventory={summary.inventory} />}
     </div>
   );
 }

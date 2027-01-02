@@ -7,11 +7,11 @@ import { apexMpn, resolveProductMpn } from "@/lib/product-identifiers";
 import { loadMerchantTranslationRows, MerchantTranslationError } from "@/lib/merchant-translations";
 import { merchantApparelXml } from "@/lib/merchant-apparel";
 import { getMerchantFeedLocales, getMerchantFeedMarkets, isKarivMerchantStore, KARIV_XML_LOCALES } from "@/lib/merchant-locales";
-import { localizeKarivXmlOffer } from "@/lib/kariv-xml-copy";
+import { selectKarivXmlOffers } from "@/lib/kariv-xml-copy";
 import { isKarivEligible } from "@/lib/kariv-gmc-policy";
 import { resolveListingDealerId } from "@/lib/kariv-marketplace-dealers";
 import { loadKarivRows } from "@/lib/kariv-public-inventory";
-import { loadKarivFeedInventory } from "@/lib/kariv-feed-inventory";
+import { loadKarivXmlInventory } from "@/lib/kariv-feed-inventory";
 import type { TranslatedFields } from "@/lib/merchant-translations";
 import { karivGmcQuotaThreshold } from "@/lib/kariv-gmc-guard";
 
@@ -101,7 +101,7 @@ async function generateFeed(request: Request, storeId: string) {
   const localizedKariv = kariv && locale !== "de";
   const watchLabel = kariv ? watchLabels[locale as keyof typeof watchLabels] : null;
   const apex = await apexOptions(storeId,store.domain,locale,market);
-  const inventory = kariv ? await loadKarivFeedInventory(supabaseAdmin, storeId) : null;
+  const inventory = kariv ? await loadKarivXmlInventory(supabaseAdmin, storeId) : null;
   const products: Product[] = inventory?.products ?? [];
   for (let from = 0; !kariv; from += 500) {
     const { data, error } = await supabaseAdmin
@@ -161,29 +161,24 @@ async function generateFeed(request: Request, storeId: string) {
     : `https://${store.domain}`;
 
   const brands = inventory?.brands ?? new Map<string, string>();
-  const localizedOffers: NonNullable<typeof inventory>["offers"] = new Map();
+  const localizedOffers = inventory ? selectKarivXmlOffers(inventory, locale) : null;
   const feedText = new Map<string, TranslatedFields>();
   let skipped: Record<string, number> = {};
   let dealerInventoryCount = 0;
   let translatedProducts: Product[];
-  if (inventory) {
+  if (inventory && localizedOffers) {
     const { dealers } = inventory;
     dealerInventoryCount = products.filter((product) => dealers.has(resolveListingDealerId(product)) && isKarivEligible(product)).length;
     skipped = { ...inventory.skipped };
-    translatedProducts = [];
-    // Start with the exact same approved offers as the German source. A language
-    // may omit an incomplete translation, but cannot introduce another seller.
-    for (const [id, offer] of inventory.offers) {
-      const translated = localizeKarivXmlOffer(offer, locale,
-        brands.get(offer.product.brand_id || "") || offer.product.brand);
-      if (!translated) {
-        skipped.localization = (skipped.localization || 0) + 1;
-        continue;
+    const missing = inventory.offers.size - localizedOffers.size;
+    if (missing) skipped.localization = missing;
+    translatedProducts = Array.from(localizedOffers.values(), ({ product, text, externalSellerId }) => {
+      if (inventory.account.mode !== "single-seller" && !externalSellerId) {
+        throw new Error("A marketplace listing is missing its external seller ID.");
       }
-      feedText.set(id, translated.text);
-      localizedOffers.set(id, translated);
-      translatedProducts.push(translated.product);
-    }
+      feedText.set(product.id, text);
+      return product;
+    });
   } else {
     const eligible = products.filter((p) => p.images?.length > 0 && (!apex || apex.has(p.id)));
     if (apex && !eligible.length) throw new Error("Apex Relay inventory did not match the feed");
@@ -211,7 +206,7 @@ async function generateFeed(request: Request, storeId: string) {
       const link = localizedKariv ? storeUrl + new URL(baseLink).pathname : baseLink;
       const canonical = variant ? link.split("?")[0] : link;
       const option = variant?.variantOption;
-      const offer = localizedOffers.get(p.id);
+      const offer = localizedOffers?.get(p.id);
       const gtin = variant ? (apexGtin(variant.gtin) ?? apexGtin(p.gtin)) : offer ? offer.identifiers.gtin : p.gtin;
       const effectiveMpn = variant ? (apexMpn(variant.mpn) ?? apexMpn(p.mpn)) : offer ? offer.identifiers.mpn : resolveProductMpn(p);
       const brand = (p.brand_id && brands.get(p.brand_id)) || p.brand;

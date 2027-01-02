@@ -20,8 +20,8 @@ export default async function GoogleMerchantCenterPage() {
 
       {kariv && karivFeedAccount().mode === "standard" && (
         <p className="mt-3 max-w-3xl rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          Product exports are paused until the marketplace seller setup is confirmed. You can still check products.{" "}
-          <Link className="underline" href="/dashboard/market/xml-feed-urls">Review feed settings</Link>
+          Direct API sync is paused until the marketplace seller setup is confirmed. You can still prepare and review the XML feeds.{" "}
+          <Link className="underline" href="/dashboard/market/xml-feed-urls">View XML feeds</Link>
         </p>
       )}
       {kariv && <KarivMerchantSource key={store.id} store={{

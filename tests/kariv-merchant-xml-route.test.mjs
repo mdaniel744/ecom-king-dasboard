@@ -134,7 +134,7 @@ async function fixture(id = KARIV_GLAMOUR_STORE_ID, markets = ["CZ", "DE"], doma
     req.nextUrl = new URL(req.url);
     return GET(req, { params: Promise.resolve({ storeId: id }) });
   }
-  return { db, request, reads, prices };
+  return { db, request, reads, prices, client: imports["@/lib/supabase-admin"].supabaseAdmin };
 }
 
 test("bare and explicit German feeds emit one stable German offer with its storefront slug even without a saved domain", async () => {
@@ -227,7 +227,9 @@ test("five Kariv XML languages share the storefront slug, dealer, price and stoc
   for (const locale of Object.keys(byLocale)) {
     const xml = await (await request("?locale=" + locale)).text();
     assert.ok(xml.includes("<language>" + locale + "</language>"));
-    assert.doesNotMatch(xml, /<item>|<g:external_seller_id>/);
+    assert.equal(xml.match(/<item>/g)?.length, 1);
+    assert.ok(xml.includes("<g:id>watch</g:id>"));
+    assert.ok(sellers.has(xml.match(/<g:external_seller_id>([^<]+)</)?.[1]));
   }
   process.env.KARIV_GMC_ACCOUNT_MODE = "multi-seller";
   await db.from("products").update({ stock_quantity: 0 }).eq("id", "watch");
@@ -290,7 +292,7 @@ test("configured account mode separates seller identity from offer identity and 
     if (previousId === undefined) delete process.env.KARIV_GMC_SINGLE_SELLER_ID; else process.env.KARIV_GMC_SINGLE_SELLER_ID = previousId;
   });
   const historicalId = "historical:DEALER_" + "x".repeat(72);
-  const {db, request} = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, {readyDealers:["dealer",historicalId], cap:1});
+  const {db, request, client} = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, {readyDealers:["dealer",historicalId], cap:1});
   await db.from("dealer_applications").insert({id:"second-app",store_id:KARIV_GLAMOUR_STORE_ID,dealer_user_id:historicalId,
     company_name:"Uhrenhaus",status:"approved",created_at:"2026-06-01"});
   const {data:watch} = await db.from("products").select().eq("id","watch").single();
@@ -301,8 +303,12 @@ test("configured account mode separates seller identity from offer identity and 
   process.env.KARIV_GMC_SINGLE_SELLER_ID = historicalId;
   assert.deepEqual(karivFeedAccount(), {mode:"standard",dealerId:null});
   const standard = await xml();
-  assert.doesNotMatch(standard, /<item>/);
-  assert.doesNotMatch(standard, /external_seller_id/);
+  assert.equal(standard.match(/<item>/g)?.length, 2);
+  assert.equal(standard.match(/<g:external_seller_id>kariv-[A-Za-z0-9_-]{43}</g)?.length, 2);
+  assert.ok(!standard.includes(historicalId));
+  const api = await feedInventory.loadKarivFeedInventory(client, KARIV_GLAMOUR_STORE_ID);
+  assert.equal(api.account.mode, "standard");
+  assert.equal(api.offers.size, 0);
   process.env.KARIV_GMC_ACCOUNT_MODE = "unconfirmed";
   assert.equal(karivFeedAccount().mode, "standard");
   assert.equal(await xml(), standard);
@@ -311,6 +317,7 @@ test("configured account mode separates seller identity from offer identity and 
   process.env.KARIV_GMC_ACCOUNT_MODE = "multi-seller";
   const ids = str => [...str.matchAll(/<g:external_seller_id>([^<]+)</g)].map(m=>m[1]);
   const first = await xml();
+  assert.equal(first, standard);
   const sellers = ids(first);
   assert.equal(new Set(sellers).size,2);
   assert.ok(sellers.every(v => /^[A-Za-z0-9.~_-]{1,50}$/.test(v)));
@@ -551,7 +558,10 @@ test("complete snapshots withdraw all previous offers when German copy or eligib
   assert.doesNotMatch(await empty.text(), /<item>/);
 });
 
-test("historical offers need checkout readiness and all required fields on every fetch", async () => {
+test("standard XML still needs checkout readiness and all required fields on every fetch", async t => {
+  const mode = process.env.KARIV_GMC_ACCOUNT_MODE;
+  t.after(() => { process.env.KARIV_GMC_ACCOUNT_MODE = mode; });
+  process.env.KARIV_GMC_ACCOUNT_MODE = "standard";
   const held = "002c9afd-a71f-482f-a160-5c9e91a9d2e8";
   const readyDealers = [];
   const { db, request, reads } = await fixture(KARIV_GLAMOUR_STORE_ID, ["DE"], null, {readyDealers});

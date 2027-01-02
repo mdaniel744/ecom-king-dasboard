@@ -10,7 +10,7 @@ In ECOM, select **Kariv → Market → XML Feed URLs**. Each address serves a cu
 | French (fr) | [French XML](https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/google.xml?market=DE&locale=fr) | `24kariv.com/fr` |
 | Spanish (es) | [Spanish XML](https://mycontainergmbh.com/api/feeds/7efd71bc-0287-4f40-8a2f-1de330c49522/google.xml?market=DE&locale=es) | `24kariv.com/es` |
 
-**Check the account mode and offer count before scheduling.** The standard account mode keeps publication paused. A successfully fetched empty file can remove offers from an existing source.
+**Check the offer count and the receiving account before scheduling.** The XML files include eligible watches even when direct API sync is paused. If a URL is already connected, Google can import those offers on its next fetch. A successfully fetched empty file can remove offers from an existing source.
 
 ## Set up an API data source in ECOM
 
@@ -29,7 +29,7 @@ This is a manual sync. Run it again after catalog changes. Review stale offers s
 ## Connect files in Merchant Center
 
 1. In the account that owns `24kariv.com`, open **Settings → Data sources**. Check the current sources for each language. Reuse an existing scheduled file for that language where possible.
-2. When exports are enabled, open the XML address and verify it contains eligible watches. For a new language, select **Add product source → Add products from a file** and enter the file URL. Match the language to the table, choose **Germany** and use **DE** as the feed label where offered. Set the fetch schedule and save. Each URL supports anonymous HTTPS requests.
+2. Open the XML address and verify it contains eligible watches. For a new language, select **Add product source → Add products from a file** and enter the file URL. Match the language to the table, choose **Germany** and use **DE** as the feed label where offered. Set the fetch schedule and save. Each URL supports anonymous HTTPS requests.
 3. Request an update from each source. Check the processed and rejected product counts, sample offer IDs, landing page language and EUR prices. Processing and product approval are separate.
 4. Review any redundant sources in Merchant Center before making changes. ECOM does not remove previously registered sources.
 
@@ -39,13 +39,13 @@ This is a manual sync. Run it again after catalog changes. Review stale offers s
 
 Check **Market → XML Feed URLs → Check German feed readiness** for current eligibility. Every offer needs color, age group, gender and a dealer with an active checkout route. The 352 historical offer IDs have no exemption. An address in place of a seller name must be corrected and verified before publication. The feed uses case material and dial color ahead of ambiguous import fields. Only the disputed IW500107 listing (cacafa00-9e0f-40e9-b67e-57fe011aad36) and Q622656J listing (4cacce1b-7463-46c9-846a-b97e0841a87a) have manual description holds. Other watches with the same references remain eligible if they pass the usual checks. Remove each hold only once the source record, landing page and Merchant copy have been reconciled.
 
-The default `standard` mode and legacy `unconfirmed` mode publish RSS channels with zero offers in all five languages. This can withdraw **all** previously submitted watches on Google’s next successful fetch. Coordinate changes with Merchant Center support and check the current source before release. Do not change account modes to bypass a suspension. [Google’s marketplace account guidance](https://support.google.com/merchants/answer/15108683)
+In the default `standard` mode and legacy `unconfirmed` mode, direct Merchant API sync remains paused. The five XML files include eligible offers with a stable, hashed `g:external_seller_id` for each dealer. Each dealer has the same public ID in every language. Google may reject marketplace offers in a standard account. Publishing XML does not convert the account or establish Google approval. [Google's marketplace account guidance](https://support.google.com/merchants/answer/15108683)
 
 The XML feed and Merchant API both check `kariv_invoice_checkout_ready_dealers` for each dealer's ability to accept an invoice order. The storefront separately verifies bank details before releasing payment instructions or collecting funds.
 
 Run `node scripts/audit-merchant-feed-languages.mjs --invoice-rollout` with the intended production configuration to compare published offer IDs to the new selection before deployment. This read-only check fails if current offers would disappear. The shared build does not perform live checks. An incomplete checkout lookup causes a retryable HTTP 503. A successful check with no eligible sellers returns empty RSS.
 
-Use `single-seller` **only if the receiving Merchant Center account has been confirmed to represent the specified dealer**. Set `KARIV_GMC_SINGLE_SELLER_ID` to that dealer's exact catalog assignment. Filtering by dealer leaves the dealer as the seller of record. Use `multi-seller` only for a Google-confirmed multi-seller account. That option emits a fixed public ID for each approved dealer. Confirm any preexisting dealer ID mapping with Google before enabling it.
+Use `single-seller` **only if the receiving Merchant Center account has been confirmed to represent the specified dealer**. Set `KARIV_GMC_SINGLE_SELLER_ID` to that dealer's exact catalog assignment. XML then includes only that dealer's eligible watches and omits `g:external_seller_id`. Use `multi-seller` only for a Google-confirmed multi-seller account. This keeps the same public IDs in XML and enables seller-identified API sync. Confirm any preexisting dealer ID mapping with Google before enabling it.
 
 | Field | Kariv rule |
 | --- | --- |
@@ -59,7 +59,7 @@ Inventory changes appear in the file on its next request. Google reflects remova
 
 ## Verify and troubleshoot
 
-With project dependencies installed, run the public check from the ECOM project directory. It checks the five language files, the default German URL and unsupported market and language combinations without Google or Supabase credentials.
+With project dependencies installed, run the public check from the ECOM project directory. It checks the five language files, seller IDs, the default German URL and unsupported market and language combinations without Google or Supabase credentials. For a single-seller deployment, set `KARIV_GMC_ACCOUNT_MODE=single-seller` in the shell before running this check.
 
 ```sh
 node scripts/audit-merchant-feed-languages.mjs --verify

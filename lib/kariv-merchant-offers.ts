@@ -145,7 +145,12 @@ export function selectKarivOffers(
   brands: Map<string, string>,
   checkoutDealers: ReadonlySet<string>,
   account: ReturnType<typeof karivFeedAccount>,
+  destination: "api" | "xml" = "api",
 ) {
+  // Building a file is independent of permission to write to a Google account.
+  // A prepared marketplace file must always distinguish independent sellers.
+  const includeSeller = account.mode === "multi-seller" ||
+    (destination === "xml" && account.mode === "standard");
   const { listings, skipped } = selectKarivPublicListings(products, rows, dealers, brands);
   const offers = new Map<string, Offer>();
   const corrections: { id: string; title: string; fields: string[]; excluded: boolean }[] = [];
@@ -162,7 +167,7 @@ export function selectKarivOffers(
     const missing: string[] = (["color", "gender", "age_group"] as const).filter(field => !apparel[field]);
     if (!identifiableSeller(listing.dealerName)) missing.push("seller_identity");
     if (!checkoutDealers.has(listing.dealerId)) missing.push("checkout_unavailable");
-    if (account.mode === "standard") missing.push("account_unconfirmed");
+    if (account.mode === "standard" && destination !== "xml") missing.push("account_unconfirmed");
     const warnings: string[] = [];
     if (product.gtin && !isValidMerchantGtin(product.gtin)) warnings.push("invalid_gtin");
     if (typeof product.mpn === "string" && product.mpn.trim() && identifiers.mpn !== product.mpn.trim()) warnings.push("verify_mpn");
@@ -197,7 +202,7 @@ export function selectKarivOffers(
         || de[validOverride ? "merchant_ai_google_description_de" : "merchant_ai_description_de"] === merchantTextDigest(description),
     };
     offers.set(product.id, { text, product: { ...product, images: publication.images }, apparel, identifiers,
-      externalSellerId: account.mode === "multi-seller" ? externalKarivSellerId(listing.dealerId) : null });
+      externalSellerId: includeSeller ? externalKarivSellerId(listing.dealerId) : null });
   }
   return { offers, skipped, corrections };
 }

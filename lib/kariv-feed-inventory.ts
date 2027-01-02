@@ -8,6 +8,15 @@ import { selectKarivOffers } from "./kariv-merchant-offers.ts";
 export const KARIV_INVOICE_DEALERS_RPC = "kariv_invoice_checkout_ready_dealers";
 
 export async function loadKarivFeedInventory(client: SupabaseClient, storeId: string) {
+  return loadInventory(client, storeId, "api");
+}
+
+/** Prepare seller-identified files without granting API publication rights. */
+export async function loadKarivXmlInventory(client: SupabaseClient, storeId: string) {
+  return loadInventory(client, storeId, "xml");
+}
+
+async function loadInventory(client: SupabaseClient, storeId: string, destination: "api" | "xml") {
   const account = karivFeedAccount();
   const inventory = await loadKarivInventory(client, storeId);
   const checkoutDealers = new Set<string>();
@@ -30,6 +39,6 @@ export async function loadKarivFeedInventory(client: SupabaseClient, storeId: st
     }
   }
   const selected = selectKarivOffers(inventory.products, inventory.translations, inventory.dealers,
-    inventory.brands, checkoutDealers, account);
+    inventory.brands, checkoutDealers, account, destination);
   return { ...inventory, ...selected, account };
 }

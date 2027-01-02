@@ -10,8 +10,10 @@ import { readFileSync } from "node:fs";
 const run = promisify(execFile);
 const script = fileURLToPath(new URL("../scripts/audit-merchant-feed-languages.mjs", import.meta.url));
 const link = "https://24kariv.com/product/meine-uhr";
+const sellerTag = "<m:external_seller_id>kariv-" + "a".repeat(43) + "</m:external_seller_id>";
 const item = '<item><m:id>watch&amp;band</m:id><m:title>A &amp; B</m:title>' +
   '<m:description><![CDATA[Armbanduhr mit <item><m:id>watch&band</m:id></item>]]></m:description>' +
+  sellerTag +
   '<m:price>100.00 EUR</m:price><m:availability>in_stock</m:availability>' +
   '<m:color>Blau</m:color><m:gender>unisex</m:gender><m:age_group>adult</m:age_group>' +
   '<m:link>' + link + '</m:link><m:canonical_link>' + link + '</m:canonical_link></item>';
@@ -42,22 +44,30 @@ test("public verifier parses real XML and fails invalid offers and additional co
   await once(server, "listening");
   t.after(() => server.close());
   const args = [script, "--verify", "--base=http://127.0.0.1:" + server.address().port];
-  const { stdout } = await run(process.execPath, args);
+  const verify = (mode = "standard") => run(process.execPath, args, { env: { ...process.env, KARIV_GMC_ACCOUNT_MODE: mode } });
+  const { stdout } = await verify();
   const reports = stdout.trim().split("\n").map(line => JSON.parse(line));
   assert.equal(reports[0].uniqueIds, 1);
   assert.deepEqual(reports.filter(row => row.status === 200).map(row => new URL(row.url).searchParams.get("locale")),
     ["de", "en", "cs", "fr", "es", null]);
   assert.ok(reports.filter(row => row.status !== 200).every(row => row.status === 400 && row.valid));
+  await assert.rejects(verify("single-seller"), error => error.code === 1 && /unexpected seller ID/.test(error.stdout));
+  xml = feed(item.replace(sellerTag, ""));
+  await verify("single-seller");
+  for (const mode of ["standard", "multi-seller", "unconfirmed", ""]) {
+    await assert.rejects(verify(mode), error => error.code === 1 && /lacks a seller ID/.test(error.stdout));
+  }
   const markedTitle = "<m:structured_title><m:digital_source_type>trained_algorithmic_media</m:digital_source_type>" +
     "<m:content>A &amp; B</m:content></m:structured_title>";
   const structuredItem = item.replace("<m:title>A &amp; B</m:title>", markedTitle)
     .replace("<m:description>", "<m:structured_description><m:content>")
     .replace("</m:description>", "</m:content><m:digital_source_type>trained_algorithmic_media</m:digital_source_type></m:structured_description>");
   xml = feed(structuredItem);
-  await run(process.execPath, args);
+  await verify();
 
   for (const [badXml, diagnostic] of [
     [feed(item + item), /duplicate g:id/],
+    [feed(item.replace(sellerTag, "<m:external_seller_id>private-dealer</m:external_seller_id>")), /invalid seller ID/],
     [feed(item.replace("<m:age_group>adult</m:age_group>", "")), /required watch attributes/],
     [feed(item.replace("<m:color>", "<m:gtin>wrong</m:gtin><m:color>")), /invalid GTIN/],
     [feed(structuredItem.replace(markedTitle, markedTitle + "<m:title>A</m:title>")), /duplicate title/],
@@ -68,7 +78,7 @@ test("public verifier parses real XML and fails invalid offers and additional co
     [feed(item).replace("</channel>", ""), /close tag/],
   ]) {
     xml = badXml;
-    await assert.rejects(run(process.execPath, args), (error) => {
+    await assert.rejects(verify(), (error) => {
       assert.equal(error.code, 1);
       assert.match(error.stdout + error.stderr, diagnostic);
       return true;
@@ -84,20 +94,20 @@ test("public verifier parses real XML and fails invalid offers and additional co
     [french.replace("100.00 EUR", "101.00 EUR"), /differs from the German feed for price/],
     [french.replace("100.00 EUR", "100.00 USD"), /invalid EUR price/],
     [french.replace("<m:price>", "<m:sale_price>999.00 EUR</m:sale_price><m:price>"), /invalid EUR sale price/],
-    [french.replace("<m:price>", "<m:external_seller_id>other</m:external_seller_id><m:price>"), /differs from the German feed for external_seller_id/],
+    [french.replace(sellerTag, sellerTag.replace("a".repeat(43), "b".repeat(43))), /differs from the German feed for external_seller_id/],
     [french.replace("watch&amp;band", "other"), /absent from the German feed/],
   ]) {
     frenchOverride = invalid;
-    await assert.rejects(run(process.execPath, args), error => error.code === 1 && diagnostic.test(error.stdout));
+    await assert.rejects(verify(), error => error.code === 1 && diagnostic.test(error.stdout));
   }
   xml = feed(item + item.replace("watch&amp;band", "other").replaceAll("meine-uhr", "zweite-uhr"));
   frenchOverride = french;
-  const partial = await run(process.execPath, args);
+  const partial = await verify();
   assert.match(partial.stdout, /other is missing from the French feed/);
   frenchOverride = undefined;
   xml = feed(item);
   allMarkets = true;
-  await assert.rejects(run(process.execPath, args), { code: 1 });
+  await assert.rejects(verify(), { code: 1 });
 });
 
 test("the shared build is independent of Kariv's optional invoice readiness check", () => {
